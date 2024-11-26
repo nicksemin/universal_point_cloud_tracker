@@ -6,13 +6,16 @@
 
 **/
 
+#include <tf2_geometry_msgs/tf2_geometry_msgs.h>
 #include <pcl_conversions/pcl_conversions.h>
 #include <pcl/point_cloud.h>
 #include <pcl/point_types.h>
 #include <rclcpp/rclcpp.hpp>
 #include "tf2_ros/transform_listener.h"
+#include <tf2/transform_datatypes.h>
 #include <tf2_ros/buffer.h>
 #include <geometry_msgs/msg/pose.hpp>
+#include <geometry_msgs/msg/transform_stamped.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 #include <visualization_msgs/msg/marker.hpp>
 #include "sensor_msgs/msg/point_cloud2.hpp"
@@ -31,7 +34,7 @@ float CLUSTER_THRESH;
 int CLUSTER_MAX_SIZE, CLUSTER_MIN_SIZE;
 float DISPLACEMENT_THRESH, IOU_THRESH;
 
-class ObstacleDetectorNode {
+class ObstacleDetectorNode : public rclcpp::Node {
  public:
   ObstacleDetectorNode();
   virtual ~ObstacleDetectorNode() {}
@@ -41,7 +44,6 @@ class ObstacleDetectorNode {
   std::string bbox_target_frame_, bbox_source_frame_;
   std::vector<Box> prev_boxes_, curr_boxes_;
   std::shared_ptr<ObstacleDetector<pcl::PointXYZ>> obstacle_detector;
-  std::shared_ptr<rclcpp::Node> nh = std::make_shared<rclcpp::Node>("~");
   std::shared_ptr<tf2_ros::Buffer> tf2_buffer;
 //   tf2_ros::Buffer tf2_buffer = tf2_ros::Buffer(rclcpp::get_clock());
   std::shared_ptr<tf2_ros::TransformListener> tf2_listener;
@@ -61,13 +63,13 @@ class ObstacleDetectorNode {
   // Method to transform boxes to marker arrays
   visualization_msgs::msg::Marker transformToMarkerArray(
       const Box &box, const std_msgs::msg::Header &header,
-      const geometry_msgs::msg::Pose &pose_transformed);  
+      const geometry_msgs::msg::PoseStamped &pose_transformed);  
   void publishDetectedObjects(
       std::vector<pcl::PointCloud<pcl::PointXYZ>::Ptr> &&cloud_clusters,
       const std_msgs::msg::Header &header);
 };
 
-ObstacleDetectorNode::ObstacleDetectorNode() {
+ObstacleDetectorNode::ObstacleDetectorNode() : Node("obstacle_detector_node") {
 
 //   std::string lidar_points_topic;
 //   std::string cloud_ground_topic;
@@ -83,17 +85,17 @@ ObstacleDetectorNode::ObstacleDetectorNode() {
 //       private_nh.getParam("autoware_objects_topic", autoware_objects_topic));
 //   ROS_ASSERT(private_nh.getParam("bbox_target_frame", bbox_target_frame_));
 
-  sub_lidar_points = nh->create_subscription<sensor_msgs::msg::PointCloud2>(
-      "/velodyne_points", 1, std::bind(&ObstacleDetectorNode::lidarPointsCallback, this, std::placeholders::_1));
+  sub_lidar_points = this->create_subscription<sensor_msgs::msg::PointCloud2>(
+      "/lidar_points", 1, std::bind(&ObstacleDetectorNode::lidarPointsCallback, this, std::placeholders::_1));
   pub_cloud_ground =
-      nh->create_publisher<sensor_msgs::msg::PointCloud2>("obstacle_detector/cloud_ground", 1);
+      this->create_publisher<sensor_msgs::msg::PointCloud2>("obstacle_detector/cloud_ground", 1);
   pub_cloud_clusters =
-      nh->create_publisher<sensor_msgs::msg::PointCloud2>("obstacle_detector/coud_clusters", 1);
+      this->create_publisher<sensor_msgs::msg::PointCloud2>("obstacle_detector/coud_clusters", 1);
 //   pub_jsk_bboxes =
 //       nh->create_publisher<jsk_recognition_msgs::BoundingBoxArray>(jsk_bboxes_topic, 1);
 //   pub_autoware_objects = nh->create_publisher<autoware_msgs::DetectedObjectArray>(
 //       autoware_objects_topic, 1);
-  marker_array_pub_ = nh->create_publisher<visualization_msgs::msg::MarkerArray>("/marker_array", 1);
+  marker_array_pub_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("/marker_array", 1);
 
   std::shared_ptr<rclcpp::Clock> clock = std::make_shared<rclcpp::Clock>(RCL_ROS_TIME);
 
@@ -157,23 +159,22 @@ void ObstacleDetectorNode::publishClouds(
   pcl::toROSMsg(*(segmented_clouds.first), *obstacle_cloud);
   obstacle_cloud->header = header;
 
-  pub_cloud_ground.publish(std::move(ground_cloud));
-  pub_cloud_clusters.publish(std::move(obstacle_cloud));
+  pub_cloud_ground->publish(*ground_cloud);
+  pub_cloud_clusters->publish(*obstacle_cloud);
 }
 
 visualization_msgs::msg::Marker ObstacleDetectorNode::transformToMarkerArray(
     const Box &box, const std_msgs::msg::Header &header,
-    const geometry_msgs::msg::Pose &pose_transformed) {
+    const geometry_msgs::msg::PoseStamped &pose_transformed) {
   visualization_msgs::msg::Marker marker;
   // Set the frame ID and timestamp
-  marker.header.frame_id = box.header.frame_id;
-  marker.header.stamp = rclcpp::Time::now();
+  marker.header = header;
   // Assign a unique ID for each marker
   marker.id = box.id;
   // Set the marker type to CUBE
   marker.type = visualization_msgs::msg::Marker::CUBE;
   // Set the position to the center of the bounding box
-  marker.pose = pose_transformed;
+  marker.pose = pose_transformed.pose;
   // Set the scale to the size of the bounding box
   marker.scale.x = box.dimension(0);
   marker.scale.y = box.dimension(1);
@@ -210,7 +211,7 @@ void ObstacleDetectorNode::publishDetectedObjects(
   // Lookup for frame transform between the lidar frame and the target frame
   auto bbox_header = header;
   bbox_header.frame_id = bbox_target_frame_;
-  geometry_msgs::TransformStamped transform_stamped;
+  geometry_msgs::msg::TransformStamped transform_stamped;
   try {
     transform_stamped = tf2_buffer->lookupTransform(
         bbox_target_frame_, bbox_source_frame_, rclcpp::Time(0));
@@ -237,14 +238,14 @@ void ObstacleDetectorNode::publishDetectedObjects(
   // Transform boxes from lidar frame to base_link frame, and convert to jsk and
   // autoware msg formats
   for (auto &box : curr_boxes_) {
-    geometry_msgs::msg::Pose pose, pose_transformed;
-    pose.position.x = box.position(0);
-    pose.position.y = box.position(1);
-    pose.position.z = box.position(2);
-    pose.orientation.w = box.quaternion.w();
-    pose.orientation.x = box.quaternion.x();
-    pose.orientation.y = box.quaternion.y();
-    pose.orientation.z = box.quaternion.z();
+    geometry_msgs::msg::PoseStamped pose, pose_transformed;
+    pose.pose.position.x = box.position(0);
+    pose.pose.position.y = box.position(1);
+    pose.pose.position.z = box.position(2);
+    pose.pose.orientation.w = box.quaternion.w();
+    pose.pose.orientation.x = box.quaternion.x();
+    pose.pose.orientation.y = box.quaternion.y();
+    pose.pose.orientation.z = box.quaternion.z();
     tf2::doTransform(pose, pose_transformed, transform_stamped);
 
     marker_array.markers.emplace_back(
@@ -252,10 +253,7 @@ void ObstacleDetectorNode::publishDetectedObjects(
   }
 
   // Publish the marker array
-  marker_array_pub_.publish(marker_array);
-
-//   pub_jsk_bboxes.publish(std::move(jsk_bboxes));
-//   pub_autoware_objects.publish(std::move(autoware_objects));
+  marker_array_pub_->publish(marker_array);
 
   // Update previous bounding boxes
   prev_boxes_.swap(curr_boxes_);
