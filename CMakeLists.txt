@@ -23,16 +23,23 @@ find_package(sensor_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
 find_package(pcl_ros REQUIRED)
 find_package(pcl_conversions REQUIRED)
-find_package(PCL REQUIRED)
+find_package(PCL REQUIRED COMPONENTS common filters segmentation)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(tf2 REQUIRED)
+find_package(tf2_sensor_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 
+include_directories(${PCL_INCLUDE_DIRS})
+link_directories(${PCL_INCLUDE_DIRS})
+add_definitions(${PCL_DEFINITIONS})
+
 add_executable(tracker_node src/obstacle_detector_node.cpp)
-ament_target_dependencies(tracker_node rclcpp std_msgs pcl_conversions geometry_msgs tf2 tf2_ros tf2_geometry_msgs visualization_msgs sensor_msgs)
+ament_target_dependencies(tracker_node rclcpp Eigen3 std_msgs PCL pcl_ros pcl_conversions geometry_msgs tf2 tf2_ros tf2_geometry_msgs visualization_msgs sensor_msgs tf2_sensor_msgs)
 
 install(TARGETS tracker_node DESTINATION lib/${PROJECT_NAME})
+
+target_link_libraries(tracker_node ${PCL_LIBRARIES})
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
@@ -122,9 +129,6 @@ include_directories(
   include
   ${EIGEN3_INCLUDE_DIRS}
 )
-# include_directories(/opt/ros/foxy/include/tf2_geometry_msgs)
-# include_directories(/opt/ros/foxy/include/tf2)
-# include_directories(/opt/ros/foxy/include/tf2_ros)
 include_directories(include ${PCL_INCLUDE_DIRS})
 ## Declare a C++ library
 add_library(${PROJECT_NAME}
