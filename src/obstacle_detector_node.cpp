@@ -25,14 +25,17 @@
 namespace lidar_obstacle_detector {
 
 // Pointcloud Filtering Parameters
-bool USE_PCA_BOX;
-bool USE_TRACKING;
-float VOXEL_GRID_SIZE;
-Eigen::Vector4f ROI_MAX_POINT, ROI_MIN_POINT;
-float GROUND_THRESH;
-float CLUSTER_THRESH;
-int CLUSTER_MAX_SIZE, CLUSTER_MIN_SIZE;
-float DISPLACEMENT_THRESH, IOU_THRESH;
+bool USE_PCA_BOX = false;
+bool USE_TRACKING = true;
+float VOXEL_GRID_SIZE = 0.2;
+Eigen::Vector4f ROI_MAX_POINT(70.0f, 30.0f, 1.0f, 0.0f);
+Eigen::Vector4f ROI_MIN_POINT(-30.0f, -30.0f, -2.5f, 0.0f);
+float GROUND_THRESH = 0.3;
+float CLUSTER_THRESH = 0.6;
+int CLUSTER_MAX_SIZE = 5000;
+int CLUSTER_MIN_SIZE = 10;
+float DISPLACEMENT_THRESH = 1.0; 
+float IOU_THRESH = 1.0;
 
 class ObstacleDetectorNode : public rclcpp::Node {
  public:
