@@ -108,6 +108,7 @@ ObstacleDetectorNode::ObstacleDetectorNode() : Node("obstacle_detector_node") {
   // Create point processor
   obstacle_detector = std::make_shared<ObstacleDetector<pcl::PointXYZ>>();
   obstacle_id_ = 0;
+  bbox_target_frame_ = "hesai_lidar";
 }
 
 void ObstacleDetectorNode::lidarPointsCallback(
