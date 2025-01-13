@@ -18,6 +18,14 @@
 #include <pcl/segmentation/extract_clusters.h>
 #include <pcl/segmentation/sac_segmentation.h>
 #include <pcl/filters/radius_outlier_removal.h>
+#include <pcl/point_types.h>
+#include <pcl/search/search.h>
+#include <pcl/search/kdtree.h>
+#include <pcl/features/normal_3d.h>
+#include <pcl/visualization/cloud_viewer.h>
+#include <pcl/filters/filter_indices.h> // for pcl::removeNaNFromPointCloud
+
+#include <pcl/segmentation/region_growing.h>
 
 #include <algorithm>
 #include <ctime>
@@ -68,7 +76,7 @@ class ObstacleDetector {
   // ****************** Detection ***********************
   std::pair<typename pcl::PointCloud<PointT>::Ptr,
             typename pcl::PointCloud<PointT>::Ptr>
-  separateClouds(const pcl::PointIndices::ConstPtr &inliers,
+  separateClouds(const std::vector<pcl::PointIndices> inliers,
                  const typename pcl::PointCloud<PointT>::ConstPtr &cloud);
 
   // ****************** Tracking ***********************
@@ -161,22 +169,32 @@ template <typename PointT>
 std::pair<typename pcl::PointCloud<PointT>::Ptr,
           typename pcl::PointCloud<PointT>::Ptr>
 ObstacleDetector<PointT>::separateClouds(
-    const pcl::PointIndices::ConstPtr &inliers,
+    const std::vector<pcl::PointIndices> inliers,
     const typename pcl::PointCloud<PointT>::ConstPtr &cloud) {
   typename pcl::PointCloud<PointT>::Ptr obstacle_cloud(
       new pcl::PointCloud<PointT>());
   typename pcl::PointCloud<PointT>::Ptr ground_cloud(
       new pcl::PointCloud<PointT>());
+  const pcl::PointIndices inliers_combined;
+    
 
+for (auto inlier: inliers) { 
+  inliers_combined.indices.insert(
+    inliers_combined.indices.end(),
+    inlier.indices.begin(),
+    inlier.indices.end()
+  );
   // Pushback all the inliers into the ground_cloud
-  for (int index : inliers->indices) {
+  for (int index : inlier.indices) {
     ground_cloud->points.push_back(cloud->points[index]);
   }
+}
 
   // Extract the points that are not in the inliers to obstacle_cloud
   pcl::ExtractIndices<PointT> extract;
   extract.setInputCloud(cloud);
-  extract.setIndices(inliers);
+  // Move all indices to one variable and pass it here!
+  extract.setIndices(&inliers_combined);
   extract.setNegative(true);
   extract.filter(*obstacle_cloud);
 
@@ -213,13 +231,93 @@ ObstacleDetector<PointT>::segmentPlane(
               << std::endl;
   }
 
+/**
+ * Here starts the implementation of using Region Growing for filtering plains.
+ */
+  typename pcl::search::Search<PointT>::Ptr tree (new pcl::search::KdTree<PointT>);
+
+  pcl::PointCloud <pcl::Normal>::Ptr normals (new pcl::PointCloud <pcl::Normal>);
+
+  typename pcl::NormalEstimation<PointT, pcl::Normal> normal_estimator;
+
+  normal_estimator.setSearchMethod (tree);
+
+  normal_estimator.setInputCloud (cloud);
+
+  normal_estimator.setKSearch (50);
+
+  normal_estimator.compute (*normals);
+
+
+  pcl::IndicesPtr indices (new std::vector <int>);
+
+  pcl::removeNaNFromPointCloud(*cloud, *indices);
+
+
+  pcl::RegionGrowing<PointT, pcl::Normal> reg;
+
+  reg.setMinClusterSize (50);
+
+  reg.setMaxClusterSize (1000000);
+
+  reg.setSearchMethod (tree);
+
+  reg.setNumberOfNeighbours (30);
+
+  reg.setInputCloud (cloud);
+
+  reg.setIndices (indices);
+
+  reg.setInputNormals (normals);
+
+  reg.setSmoothnessThreshold (3.0 / 180.0 * M_PI);
+
+  reg.setCurvatureThreshold (1.0);
+
+
+  std::vector <pcl::PointIndices> clusters;
+
+  reg.extract (clusters);
+
+  RCLCPP_INFO(rclcpp::get_logger("obstacle_detector_logger"), "Number of clusters is equal to  %d ",
+           static_cast<int>(clusters.size ()));
+
+  // std::cout << "Number of clusters is equal to " << clusters.size () << std::endl;
+
+  // std::cout << "First cluster has " << clusters[0].indices.size () << " points." << std::endl;
+
+  // std::cout << "These are the indices of the points of the initial" <<
+
+  //   std::endl << "cloud that belong to the first cluster:" << std::endl;
+
+  // std::size_t counter = 0;
+
+  // while (counter < clusters[0].indices.size ())
+
+  // {
+
+  //   std::cout << clusters[0].indices[counter] << ", ";
+
+  //   counter++;
+
+  //   if (counter % 10 == 0)
+
+  //     std::cout << std::endl;
+
+  // }
+
+  // std::cout << std::endl;
+
+
+  // pcl::PointCloud <pcl::PointXYZRGB>::Ptr colored_cloud = reg.getColoredCloud ();
+
   // const auto end_time = std::chrono::steady_clock::now();
   // const auto elapsed_time =
   // std::chrono::duration_cast<std::chrono::milliseconds>(end_time -
   // start_time); std::cout << "plane segmentation took " <<
   // elapsed_time.count() << " milliseconds" << std::endl;
 
-  return separateClouds(inliers, cloud);
+  return separateClouds(clusters, cloud);
 }
 
 template <typename PointT>
