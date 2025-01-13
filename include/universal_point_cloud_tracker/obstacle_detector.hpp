@@ -279,8 +279,9 @@ ObstacleDetector<PointT>::segmentPlane(
 
   reg.extract (clusters);
 
-  RCLCPP_INFO(rclcpp::get_logger("obstacle_detector_logger"), "Number of clusters is equal to  %d ",
-           static_cast<int>(clusters.size ()));
+// Bring back if needed for debugging 
+  // RCLCPP_INFO(rclcpp::get_logger("obstacle_detector_logger"), "Number of clusters is equal to  %d ",
+  //          static_cast<int>(clusters.size ()));
 
   // std::cout << "Number of clusters is equal to " << clusters.size () << std::endl;
 
