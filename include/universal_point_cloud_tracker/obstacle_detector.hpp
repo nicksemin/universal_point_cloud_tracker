@@ -175,12 +175,12 @@ ObstacleDetector<PointT>::separateClouds(
       new pcl::PointCloud<PointT>());
   typename pcl::PointCloud<PointT>::Ptr ground_cloud(
       new pcl::PointCloud<PointT>());
-  const pcl::PointIndices inliers_combined;
+  const pcl::PointIndices::Ptr inliers_combined;
     
 
 for (auto inlier: inliers) { 
-  inliers_combined.indices.insert(
-    inliers_combined.indices.end(),
+  inliers_combined->indices.insert(
+    inliers_combined->indices.end(),
     inlier.indices.begin(),
     inlier.indices.end()
   );
@@ -194,7 +194,7 @@ for (auto inlier: inliers) {
   pcl::ExtractIndices<PointT> extract;
   extract.setInputCloud(cloud);
   // Move all indices to one variable and pass it here!
-  extract.setIndices(&inliers_combined);
+  extract.setIndices(inliers_combined);
   extract.setNegative(true);
   extract.filter(*obstacle_cloud);
 
