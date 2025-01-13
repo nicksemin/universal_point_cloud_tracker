@@ -175,7 +175,7 @@ ObstacleDetector<PointT>::separateClouds(
       new pcl::PointCloud<PointT>());
   typename pcl::PointCloud<PointT>::Ptr ground_cloud(
       new pcl::PointCloud<PointT>());
-  const pcl::PointIndices::Ptr inliers_combined;
+  pcl::PointIndices::Ptr inliers_combined(new pcl::PointIndices);
     
 
 for (auto inlier: inliers) { 
