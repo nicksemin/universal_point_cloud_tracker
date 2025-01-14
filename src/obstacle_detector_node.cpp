@@ -32,7 +32,7 @@ Eigen::Vector4f ROI_MAX_POINT(70.0f, 30.0f, 1.0f, 0.0f);
 Eigen::Vector4f ROI_MIN_POINT(-30.0f, -30.0f, -2.5f, 0.0f);
 float GROUND_THRESH = 0.3;
 float CLUSTER_THRESH = 0.6;
-int CLUSTER_MAX_SIZE = 5000;
+int CLUSTER_MAX_SIZE = 500;
 int CLUSTER_MIN_SIZE = 10;
 float DISPLACEMENT_THRESH = 1.0; 
 float IOU_THRESH = 1.0;

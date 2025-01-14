@@ -270,9 +270,9 @@ ObstacleDetector<PointT>::segmentPlane(
 
   reg.setInputNormals (normals);
 
-  reg.setSmoothnessThreshold (3.0 / 180.0 * M_PI);
+  reg.setSmoothnessThreshold (15.0 / 180.0 * M_PI);
 
-  reg.setCurvatureThreshold (1.0);
+  reg.setCurvatureThreshold (2.0);
 
 
   std::vector <pcl::PointIndices> clusters;
