@@ -262,6 +262,7 @@ ObstacleDetector<PointT>::segmentPlane(
 
   reg.setSearchMethod (tree);
 
+// Decrease number of neighbours bc of sparsity
   reg.setNumberOfNeighbours (30);
 
   reg.setInputCloud (cloud);
@@ -602,9 +603,8 @@ std::vector<int> ObstacleDetector<PointT>::hungarian(
       count++;
   }
 
-  std::cout << "For: " << right_pair.size()
-            << " current frame bounding boxes, found: " << count
-            << " matches in previous frame! " << std::endl;
+// bring the log back here
+  RCLCPP_INFO(rclcpp::get_logger("obstacle_detector_logger"), "For: %d current frame bounding boxes, found: %d matches in previous frame", right_pair.size(), count);
 
   return right_pair;
 }
