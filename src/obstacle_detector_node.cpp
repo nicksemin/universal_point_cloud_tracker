@@ -32,7 +32,7 @@ Eigen::Vector4f ROI_MAX_POINT(70.0f, 30.0f, 1.0f, 0.0f);
 Eigen::Vector4f ROI_MIN_POINT(-30.0f, -30.0f, -2.5f, 0.0f);
 float GROUND_THRESH = 0.3;
 float CLUSTER_THRESH = 0.6;
-int CLUSTER_MAX_SIZE = 5000;
+int CLUSTER_MAX_SIZE = 250;
 int CLUSTER_MIN_SIZE = 10;
 float DISPLACEMENT_THRESH = 1.0; 
 float IOU_THRESH = 1.0;
@@ -189,7 +189,7 @@ visualization_msgs::msg::Marker ObstacleDetectorNode::transformToMarkerArray(
   marker.color.b = 0.0;
   marker.color.a = 0.5; // Set to less than 1 for transparency
   // Set the marker lifetime
-  marker.lifetime = rclcpp::Duration(0); // 0 means it will persist until manually removed
+  marker.lifetime = rclcpp::Duration(0.1); // 0 means it will persist until manually removed
   return std::move(marker);
 }
 
@@ -252,10 +252,16 @@ void ObstacleDetectorNode::publishDetectedObjects(
     pose.pose.orientation.z = box.quaternion.z();
     tf2::doTransform(pose, pose_transformed, transform_stamped);
 
+    RCLCPP_INFO(rclcpp::get_logger("obstacle_detector_logger"), "Id of the object %d ",
+          box.id);
+
     marker_array.markers.emplace_back(
         transformToMarkerArray(box, bbox_header, pose_transformed));    
   }
 
+
+ RCLCPP_INFO(rclcpp::get_logger("obstacle_detector_logger"), "Current size of marker_array is %d ",
+          marker_array.markers.size());
   // Publish the marker array
   marker_array_pub_->publish(marker_array);
 
