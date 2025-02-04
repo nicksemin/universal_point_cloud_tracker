@@ -20,6 +20,7 @@
 #include <visualization_msgs/msg/marker.hpp>
 #include "sensor_msgs/msg/point_cloud2.hpp"
 #include "universal_point_cloud_tracker/obstacle_detector.hpp"
+#include "people_tracker/people_tracker.hpp"
 #include <functional>
 
 namespace lidar_obstacle_detector {
@@ -56,7 +57,11 @@ class ObstacleDetectorNode : public rclcpp::Node {
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_cloud_ground;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_cloud_clusters;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_array_pub_;
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr tracks_publisher;
+  std::unique_ptr<hdl_people_tracking::PeopleTracker> tracker;
 
+
+visualization_msgs::msg::MarkerArray::ConstSharedPtr create_tracked_people_marker(const std_msgs::msg::Header& header);
   void lidarPointsCallback(
       const sensor_msgs::msg::PointCloud2::SharedPtr lidar_points);
   void publishClouds(
@@ -99,6 +104,8 @@ ObstacleDetectorNode::ObstacleDetectorNode() : Node("obstacle_detector_node") {
 //   pub_autoware_objects = nh->create_publisher<autoware_msgs::DetectedObjectArray>(
 //       autoware_objects_topic, 1);
   marker_array_pub_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("/marker_array", 1);
+  tracks_publisher = this->create_publisher<visualization_msgs::msg::MarkerArray>("/tracks", 1);
+  tracker.reset(new hdl_people_tracking::PeopleTracker());
 
   std::shared_ptr<rclcpp::Clock> clock = std::make_shared<rclcpp::Clock>(RCL_ROS_TIME);
 
@@ -139,7 +146,30 @@ void ObstacleDetectorNode::lidarPointsCallback(
   // Publish ground cloud and obstacle cloud
   publishClouds(std::move(segmented_clouds), pointcloud_header);
   // Publish Obstacles
+
+  std::vector<Box> tracking_boxes; 
+  for (auto &cluster : cloud_clusters) {
+    // Create Bounding Boxes
+    Box box = cloudToBox(cluster, 0);
+    tracking_boxes.emplace_back(box);
+  }
+
   publishDetectedObjects(std::move(cloud_clusters), pointcloud_header);
+  for (auto &cluster : cloud_clusters) {
+    // Create Bounding Boxes
+    Box box =
+        USE_PCA_BOX
+            ? obstacle_detector->pcaBoundingBox(cluster, obstacle_id_)
+            : obstacle_detector->axisAlignedBoundingBox(cluster, obstacle_id_);
+
+    obstacle_id_ = (obstacle_id_ < SIZE_MAX) ? ++obstacle_id_ : 0;
+    curr_boxes_.emplace_back(box);
+  }
+
+  RCLCPP_INFO(rclcpp::get_logger("obstacle_detector_logger"), "Starting the tracker");
+
+  tracker->predict(lidar_points->header.stamp);
+  tracker->correct(lidar_points->header.stamp, tracking_boxes);
 
   // Time the whole process
   const auto end_time = std::chrono::steady_clock::now();
@@ -191,6 +221,77 @@ visualization_msgs::msg::Marker ObstacleDetectorNode::transformToMarkerArray(
   // Set the marker lifetime
   marker.lifetime = rclcpp::Duration(0.1); // 0 means it will persist until manually removed
   return std::move(marker);
+}
+
+visualization_msgs::msg::MarkerArray::ConstSharedPtr ObstacleDetectorNode::create_tracked_people_marker(const std_msgs::msg::Header& header) {
+    auto markers_ptr = std::make_shared<visualization_msgs::msg::MarkerArray>();
+    visualization_msgs::msg::MarkerArray& markers = *markers_ptr;
+
+    markers.markers.reserve(tracker->people.size() + 1);
+    markers.markers.resize(1);
+
+    visualization_msgs::msg::Marker& boxes = markers.markers[0];
+    boxes.header = header;
+    boxes.action = visualization_msgs::msg::Marker::ADD;
+    boxes.lifetime = rclcpp::Duration::from_seconds(1.0);  // ✅ ROS 2 duration
+
+    boxes.ns = "boxes";
+    boxes.type = visualization_msgs::msg::Marker::CUBE_LIST;
+    boxes.colors.reserve(tracker->people.size());
+    boxes.points.reserve(tracker->people.size());
+
+    boxes.pose.position.z = 0.0f;
+    boxes.pose.orientation.w = 1.0f;
+
+    boxes.scale.x = 0.5;
+    boxes.scale.y = 0.5;
+    boxes.scale.z = 1.2;
+
+    for (int i = 0; i < tracker->people.size(); i++) {
+        const auto& person = tracker->people[i];
+        // const auto& color = color_palette[person->id() % color_palette.size()];
+
+        if (person->correctionCount() < 5) {
+            continue;
+        }
+
+        std_msgs::msg::ColorRGBA rgba;
+        rgba.r = 1.0;
+        rgba.g = 0.0;
+        rgba.b = 0.0;
+        rgba.a = 0.6f;
+        markers.markers[0].colors.push_back(rgba);
+
+        geometry_msgs::msg::Point point;
+        point.x = person->position().x();
+        point.y = person->position().y();
+        point.z = person->position().z();
+        markers.markers[0].points.push_back(point);
+
+        visualization_msgs::msg::Marker text;
+        text.header = markers.markers[0].header;
+        text.action = visualization_msgs::msg::Marker::ADD;
+        text.lifetime = rclcpp::Duration::from_seconds(1.0);  // ✅ ROS 2 duration
+
+        std::ostringstream ns_stream;
+        ns_stream << "text" << person->id();
+        text.ns = ns_stream.str();
+
+        text.type = visualization_msgs::msg::Marker::TEXT_VIEW_FACING;
+        text.scale.z = 0.5;
+
+        text.pose.position = point;
+        text.pose.position.z += 0.7;
+        text.color.r = text.color.g = text.color.b = text.color.a = 1.0;
+
+        std::ostringstream text_stream;
+        text_stream << "id:" << person->id();
+        text.text = text_stream.str();
+
+        markers.markers.push_back(text);
+    }
+
+    return markers_ptr;
 }
 
 void ObstacleDetectorNode::publishDetectedObjects(
@@ -252,8 +353,8 @@ void ObstacleDetectorNode::publishDetectedObjects(
     pose.pose.orientation.z = box.quaternion.z();
     tf2::doTransform(pose, pose_transformed, transform_stamped);
 
-    RCLCPP_INFO(rclcpp::get_logger("obstacle_detector_logger"), "Id of the object %d ",
-          box.id);
+    // RCLCPP_INFO(rclcpp::get_logger("obstacle_detector_logger"), "Id of the object %d ",
+    //       box.id);
 
     marker_array.markers.emplace_back(
         transformToMarkerArray(box, bbox_header, pose_transformed));    
@@ -264,6 +365,8 @@ void ObstacleDetectorNode::publishDetectedObjects(
           marker_array.markers.size());
   // Publish the marker array
   marker_array_pub_->publish(marker_array);
+
+  tracks_publisher->publish(*(create_tracked_people_marker(header)));
 
   // Update previous bounding boxes
   prev_boxes_.swap(curr_boxes_);
