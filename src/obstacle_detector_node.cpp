@@ -58,6 +58,7 @@ class ObstacleDetectorNode : public rclcpp::Node {
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pub_cloud_clusters;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_array_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr tracks_publisher;
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr lost_tracks_publisher;
   std::unique_ptr<hdl_people_tracking::PeopleTracker> tracker;
 
 
@@ -75,6 +76,7 @@ visualization_msgs::msg::MarkerArray::ConstSharedPtr create_tracked_people_marke
   void publishDetectedObjects(
       std::vector<pcl::PointCloud<pcl::PointXYZ>::Ptr> &&cloud_clusters,
       const std_msgs::msg::Header &header);
+  // visualization_msgs::msg::MarkerArray::ConstSharedPtr create_lost_tracks_marker(const std_msgs::msg::Header &header);    
 };
 
 ObstacleDetectorNode::ObstacleDetectorNode() : Node("obstacle_detector_node") {
@@ -105,6 +107,7 @@ ObstacleDetectorNode::ObstacleDetectorNode() : Node("obstacle_detector_node") {
 //       autoware_objects_topic, 1);
   marker_array_pub_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("/marker_array", 1);
   tracks_publisher = this->create_publisher<visualization_msgs::msg::MarkerArray>("/tracks", 1);
+  lost_tracks_publisher = this->create_publisher<visualization_msgs::msg::MarkerArray>("/lost_tracks", 1);
   tracker.reset(new hdl_people_tracking::PeopleTracker());
 
   std::shared_ptr<rclcpp::Clock> clock = std::make_shared<rclcpp::Clock>(RCL_ROS_TIME);
@@ -117,6 +120,81 @@ ObstacleDetectorNode::ObstacleDetectorNode() : Node("obstacle_detector_node") {
   obstacle_id_ = 0;
   bbox_target_frame_ = "hesai_lidar";
 }
+
+// visualization_msgs::msg::MarkerArray::ConstSharedPtr ObstacleDetectorNode::create_lost_tracks_marker(
+//   const std_msgs::msg::Header &header
+// ) {
+//    auto markers_ptr = std::make_shared<visualization_msgs::msg::MarkerArray>();
+//     visualization_msgs::msg::MarkerArray& markers = *markers_ptr;
+
+//     markers.markers.reserve(tracker->removed_people.size() + 1);
+//     markers.markers.resize(1);
+
+//     visualization_msgs::msg::Marker& boxes = markers.markers[0];
+//     boxes.header = header;
+//     boxes.action = visualization_msgs::msg::Marker::ADD;
+//     boxes.lifetime = rclcpp::Duration::from_seconds(1.0);  // ✅ ROS 2 duration
+
+//     boxes.ns = "boxes";
+//     boxes.type = visualization_msgs::msg::Marker::CUBE_LIST;
+//     boxes.colors.reserve(tracker->removed_people.size());
+//     boxes.points.reserve(tracker->removed_people.size());
+
+//     boxes.pose.position.z = 0.0f;
+//     boxes.pose.orientation.w = 1.0f;
+
+//     boxes.scale.x = 0.5;
+//     boxes.scale.y = 0.5;
+//     boxes.scale.z = 1.2;
+
+//     for (int i = 0; i < tracker->removed_people.size(); i++) {
+//         const auto& person = tracker->removed_people[i];
+//         // const auto& color = color_palette[person->id() % color_palette.size()];
+
+//         if (person->correctionCount() < 5) {
+//             continue;
+//         }
+
+//         std_msgs::msg::ColorRGBA rgba;
+//         rgba.r = 0.0;
+//         rgba.g = 1.0;
+//         rgba.b = 0.0;
+//         rgba.a = 0.6f;
+//         markers.markers[0].colors.push_back(rgba);
+
+//         geometry_msgs::msg::Point point;
+
+//         auto estimated_position = person->computeEstimatedPos(header.stamp);
+//         point.x = estimated_position.x();
+//         point.y = estimated_position.y();
+//         point.z = estimated_position.z();
+//         markers.markers[0].points.push_back(point);
+
+//         visualization_msgs::msg::Marker text;
+//         text.header = markers.markers[0].header;
+//         text.action = visualization_msgs::msg::Marker::ADD;
+//         text.lifetime = rclcpp::Duration::from_seconds(1.0);  // ✅ ROS 2 duration
+
+//         std::ostringstream ns_stream;
+//         ns_stream << "text" << person->id();
+//         text.ns = ns_stream.str();
+
+//         text.type = visualization_msgs::msg::Marker::TEXT_VIEW_FACING;
+//         text.scale.z = 0.5;
+
+//         text.pose.position = point;
+//         text.pose.position.z += 0.7;
+//         text.color.r = text.color.g = text.color.b = text.color.a = 1.0;
+
+//         std::ostringstream text_stream;
+//         text_stream << "id:" << person->id();
+//         text.text = text_stream.str();
+
+//         markers.markers.push_back(text);
+//     }
+
+//     return markers_ptr;
+// }
 
 void ObstacleDetectorNode::lidarPointsCallback(
     const sensor_msgs::msg::PointCloud2::SharedPtr lidar_points) {
@@ -367,6 +445,7 @@ void ObstacleDetectorNode::publishDetectedObjects(
   marker_array_pub_->publish(marker_array);
 
   tracks_publisher->publish(*(create_tracked_people_marker(header)));
+  // lost_tracks_publisher->publish(*(create_lost_tracks_marker(header)));
 
   // Update previous bounding boxes
   prev_boxes_.swap(curr_boxes_);
