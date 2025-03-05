@@ -105,7 +105,9 @@ public:
     auto remove_loc = std::partition(people.begin(), people.end(), [&](const KalmanTracker::Ptr& tracker) {
       return tracker->positionCov().trace() < remove_trace_thresh;
     });
-    removed_people.clear();
+    // We dont need to clear the container bc we want to know the position of each track after time
+    
+    // removed_people.clear();
     std::copy(remove_loc, people.end(), std::back_inserter(removed_people));
     people.erase(remove_loc, people.end());
   }

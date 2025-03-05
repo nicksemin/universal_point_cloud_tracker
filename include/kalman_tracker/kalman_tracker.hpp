@@ -7,14 +7,20 @@
 #include <math/gaussian.hpp>
 #include "kalman_filter/kalman_filter.hpp"
 
-
 namespace hdl_people_tracking {
 
 /**
- * @brief Kalman filter-based tracker with a constant velocity model
+ * @brief EKF-based tracker with a constant velocity model.
+ *
+ * The state is [x, y, z, vx, vy, vz]^T. The nonlinear state transition
+ * uses dt (passed in via the control vector) to update the position as:
+ *    pos_new = pos + vel * dt
+ * while the velocity remains constant.
+ * The measurement function returns the position.
  */
 class KalmanTracker {
-  typedef kkl::alg::KalmanFilter<double, 6, 2, 3> KalmanFilter;
+  // Use the ExtendedKalmanFilter from the kkl::alg namespace
+  typedef kkl::alg::ExtendedKalmanFilter<double, 6, 2, 3> ExtendedKalmanFilter;
 public:
   /**
    * @brief constructor
@@ -31,21 +37,53 @@ public:
       last_correction_time(time),
       last_associated(associated)
   {
-    Eigen::Matrix<double, 6, 6> transition = Eigen::Matrix<double, 6, 6>::Identity();
-    Eigen::Matrix<double, 6, 2> control = Eigen::Matrix<double, 6, 2>::Zero();
-    Eigen::Matrix<double, 3, 6> measurement = Eigen::Matrix<double, 3, 6>::Zero();
-    measurement.block<3, 3>(0, 0).setIdentity() * 0.2;
-
+    // Process noise covariance matrix Q (6x6)
     Eigen::Matrix<double, 6, 6> process_noise = Eigen::Matrix<double, 6, 6>::Zero();
     process_noise.topLeftCorner(3, 3) = Eigen::Matrix3d::Identity() * 0.03;
     process_noise.bottomRightCorner(3, 3) = Eigen::Matrix3d::Identity() * 0.01;
+
+    // Measurement noise covariance matrix R (3x3)
     Eigen::Matrix3d measurement_noise = Eigen::Matrix3d::Identity() * 0.2;
 
+    // Initial state (mean): position initialized with init_pos and zero velocity
     Eigen::Matrix<double, 6, 1> mean = Eigen::Matrix<double, 6, 1>::Zero();
     mean.head<3>() = init_pos;
+    // Initial state covariance
     Eigen::Matrix<double, 6, 6> cov = Eigen::Matrix<double, 6, 6>::Identity() * 0.1;
 
-    kalman_filter.reset(new KalmanFilter(transition, control, measurement, process_noise, measurement_noise, mean, cov));
+    // Define the nonlinear state transition and measurement functions.
+    // Control vector is of size 2: u(0) holds dt, u(1) is unused.
+    auto f = [](const Eigen::VectorXd& x, const Eigen::VectorXd& u) -> Eigen::VectorXd {
+      double dt = u(0);
+      Eigen::VectorXd x_new(6);
+      // Position update: pos_new = pos + vel * dt
+      x_new.head<3>() = x.head<3>() + x.tail<3>() * dt;
+      // Velocity remains unchanged (constant velocity)
+      x_new.tail<3>() = x.tail<3>();
+      return x_new;
+    };
+
+    auto f_jac = [](const Eigen::VectorXd& x, const Eigen::VectorXd& u) -> Eigen::MatrixXd {
+      double dt = u(0);
+      Eigen::MatrixXd F = Eigen::MatrixXd::Identity(6, 6);
+      // Derivative of position with respect to velocity is dt.
+      F.block<3,3>(0,3) = Eigen::Matrix3d::Identity() * dt;
+      return F;
+    };
+
+    // Measurement function: returns the position (first three state elements)
+    auto h = [](const Eigen::VectorXd& x) -> Eigen::VectorXd {
+      return x.head<3>();
+    };
+
+    auto h_jac = [](const Eigen::VectorXd& x) -> Eigen::MatrixXd {
+      Eigen::MatrixXd H = Eigen::MatrixXd::Zero(3, 6);
+      H.block<3,3>(0,0) = Eigen::Matrix3d::Identity();
+      return H;
+    };
+
+    // Create the EKF instance using the nonlinear functions.
+    kalman_filter.reset(new ExtendedKalmanFilter(process_noise, measurement_noise, mean, cov, f, f_jac, h, h_jac));
   }
   ~KalmanTracker() {}
 
@@ -54,28 +92,27 @@ public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 public:
   /**
-   * @brief predict the current state
-   * @param time    current time
+   * @brief Predict the current state.
+   * @param time    current time.
    */
   void predict(const rclcpp::Time& time) {
     double difftime = (time - last_prediction_time).seconds();
     difftime = std::max(0.001, difftime);
 
-    kalman_filter->transitionMatrix(0, 3) = difftime;
-    kalman_filter->transitionMatrix(1, 4) = difftime;
-    kalman_filter->transitionMatrix(2, 5) = difftime;
+    // Build control vector: first element is dt, second is unused.
+    Eigen::Matrix<double, 2, 1> control;
+    control << difftime, 0.0;
 
-    kalman_filter->predict(Eigen::Matrix<double, 2, 1>::Zero());
+    kalman_filter->predict(control);
     last_prediction_time = time;
 
     last_associated = boost::any();
   }
-
-  /**
-   * @brief correct the state with an observation
-   * @param time    current time
-   * @param pos     observed position
-   * @param associated   associated detection
+/**
+   * @brief Correct the state with an observation.
+   * @param time         current time.
+   * @param pos          observed position.
+   * @param associated   associated detection.
    */
   void correct(const rclcpp::Time& time, const Eigen::Vector3d& pos, boost::any associated = boost::any()) {
     kalman_filter->correct(pos);
@@ -103,25 +140,25 @@ public:
   }
 
   Eigen::Vector3d position() const {
-    return kalman_filter->mean.head<3>();
+    return kalman_filter->getState().head<3>();
   }
 
   Eigen::Vector3d velocity() const {
-    return kalman_filter->mean.tail<3>();
+    return kalman_filter->getState().tail<3>();
   }
 
   Eigen::Matrix3d positionCov() const {
-    return kalman_filter->cov.block<3, 3>(0, 0);
+    return kalman_filter->getCovariance().block<3, 3>(0, 0);
   }
 
   Eigen::Matrix3d velocityCov() const {
-    return kalman_filter->cov.block<3, 3>(3, 3);
+    return kalman_filter->getCovariance().block<3, 3>(3, 3);
   }
 
   double squaredMahalanobisDistance(const Eigen::Vector3d& p) const {
     return kkl::math::squaredMahalanobisDistance<double, 3>(
-          kalman_filter->mean.head<3>(),
-          kalman_filter->cov.block<3, 3>(0, 0),
+          kalman_filter->getState().head<3>(),
+          kalman_filter->getCovariance().block<3, 3>(0, 0),
           p);
   }
 
@@ -134,12 +171,12 @@ private:
 
   int correction_count;
   rclcpp::Time init_time;              // time when the tracker was initialized
-  rclcpp::Time last_prediction_time;   // tiem when prediction was performed
+  rclcpp::Time last_prediction_time;   // time when prediction was performed
   rclcpp::Time last_correction_time;   // time when correction was performed
 
-  boost::any last_associated;       // associated detection data
+  boost::any last_associated;          // associated detection data
 
-  std::unique_ptr<KalmanFilter> kalman_filter;
+  std::unique_ptr<ExtendedKalmanFilter> kalman_filter;
 };
 
-}
+} // namespace hdl_people_tracking
