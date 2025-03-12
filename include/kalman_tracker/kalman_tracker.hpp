@@ -51,6 +51,8 @@ public:
     // Initial state covariance
     Eigen::Matrix<double, 6, 6> cov = Eigen::Matrix<double, 6, 6>::Identity() * 0.1;
 
+    Eigen::Vector3d lastEstimatedLostPosition = init_pos;
+
     // Define the nonlinear state transition and measurement functions.
     // Control vector is of size 2: u(0) holds dt, u(1) is unused.
     auto f = [](const Eigen::VectorXd& x, const Eigen::VectorXd& u) -> Eigen::VectorXd {
@@ -122,6 +124,11 @@ public:
     last_associated = associated;
   }
 
+
+  Eigen::Vector3d computeEstimatedPos(const rclcpp::Time& time) {
+    return lastEstimatedLostPosition + velocity()*(time - last_prediction_time).seconds();
+  }
+
 public:
   long id() const {
     return id_;
@@ -166,6 +173,10 @@ public:
     return correction_count;
   }
 
+  void setNewEstimatedPosition(Eigen::Vector3d newEstimatedPos) {
+      lastEstimatedLostPosition = newEstimatedPos;
+  }
+
 private:
   long id_;
 
@@ -175,6 +186,8 @@ private:
   rclcpp::Time last_correction_time;   // time when correction was performed
 
   boost::any last_associated;          // associated detection data
+
+  Eigen::Vector3d lastEstimatedLostPosition;
 
   std::unique_ptr<ExtendedKalmanFilter> kalman_filter;
 };
