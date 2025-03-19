@@ -107,6 +107,10 @@ public:
     });
     // We dont need to clear the container bc we want to know the position of each track after time
     
+    for (auto it = remove_loc; it != people.end(); ++it) {
+      (*it)->setNewEstimatedPosition((*it)->position());
+    }
+
     // removed_people.clear();
     std::copy(remove_loc, people.end(), std::back_inserter(removed_people));
     people.erase(remove_loc, people.end());

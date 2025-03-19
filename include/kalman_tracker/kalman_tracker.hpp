@@ -35,7 +35,11 @@ public:
       init_time(time),
       last_prediction_time(time),
       last_correction_time(time),
-      last_associated(associated)
+      last_associated(associated),
+      total_distance_traversed_(0.0),
+      last_position_(init_pos), 
+      initial_position_(init_pos),
+      avgVelocity_(Eigen::Vector3d::Zero())
   {
     // Process noise covariance matrix Q (6x6)
     Eigen::Matrix<double, 6, 6> process_noise = Eigen::Matrix<double, 6, 6>::Zero();
@@ -119,14 +123,21 @@ public:
   void correct(const rclcpp::Time& time, const Eigen::Vector3d& pos, boost::any associated = boost::any()) {
     kalman_filter->correct(pos);
 
-    correction_count++;
+    Eigen::Vector3d new_position = kalman_filter->getState().head<3>();
+    double distance = (new_position - last_position_).norm();
+    total_distance_traversed_ += distance;
+    last_position_ = new_position; 
+
+    avgVelocity_ = (position() - initial_position_)/(last_correction_time - init_time).seconds();
+
+    correction_count++;    
     last_correction_time = time;
     last_associated = associated;
   }
 
 
   Eigen::Vector3d computeEstimatedPos(const rclcpp::Time& time) {
-    return lastEstimatedLostPosition + velocity()*(time - last_prediction_time).seconds();
+    return lastEstimatedLostPosition + avgVelocity_*(time - last_prediction_time).seconds();
   }
 
 public:
@@ -173,6 +184,10 @@ public:
     return correction_count;
   }
 
+  void setAsRemoved() {
+    isRemoved = true;
+  }
+
   void setNewEstimatedPosition(Eigen::Vector3d newEstimatedPos) {
       lastEstimatedLostPosition = newEstimatedPos;
   }
@@ -188,6 +203,12 @@ private:
   boost::any last_associated;          // associated detection data
 
   Eigen::Vector3d lastEstimatedLostPosition;
+  double total_distance_traversed_;
+  Eigen::Vector3d last_position_;
+  Eigen::Vector3d initial_position_;
+  Eigen::Vector3d avgVelocity_;
+
+  bool isRemoved;
 
   std::unique_ptr<ExtendedKalmanFilter> kalman_filter;
 };
