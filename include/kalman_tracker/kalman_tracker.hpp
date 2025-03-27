@@ -39,7 +39,8 @@ public:
       total_distance_traversed_(0.0),
       last_position_(init_pos), 
       initial_position_(init_pos),
-      avgVelocity_(Eigen::Vector3d::Zero())
+      avgVelocity_(Eigen::Vector3d::Zero()),
+      isRemoved(false)
   {
     // Process noise covariance matrix Q (6x6)
     Eigen::Matrix<double, 6, 6> process_noise = Eigen::Matrix<double, 6, 6>::Zero();
@@ -101,18 +102,22 @@ public:
    * @brief Predict the current state.
    * @param time    current time.
    */
-  void predict(const rclcpp::Time& time) {
+  void predict(const rclcpp::Time& time) { 
     double difftime = (time - last_prediction_time).seconds();
     difftime = std::max(0.001, difftime);
 
-    // Build control vector: first element is dt, second is unused.
-    Eigen::Matrix<double, 2, 1> control;
-    control << difftime, 0.0;
 
-    kalman_filter->predict(control);
+    if (!isRemoved) {
+      // Build control vector: first element is dt, second is unused.
+      Eigen::Matrix<double, 2, 1> control;
+      control << difftime, 0.0;
+
+      kalman_filter->predict(control);
+      last_associated = boost::any();
+    } else {
+      
+    }
     last_prediction_time = time;
-
-    last_associated = boost::any();
   }
 /**
    * @brief Correct the state with an observation.
@@ -121,18 +126,20 @@ public:
    * @param associated   associated detection.
    */
   void correct(const rclcpp::Time& time, const Eigen::Vector3d& pos, boost::any associated = boost::any()) {
-    kalman_filter->correct(pos);
+    if (!isRemoved) {
+      kalman_filter->correct(pos);
 
-    Eigen::Vector3d new_position = kalman_filter->getState().head<3>();
-    double distance = (new_position - last_position_).norm();
-    total_distance_traversed_ += distance;
-    last_position_ = new_position; 
+      Eigen::Vector3d new_position = kalman_filter->getState().head<3>();
+      double distance = (new_position - last_position_).norm();
+      total_distance_traversed_ += distance;
+      last_position_ = new_position; 
 
-    avgVelocity_ = (position() - initial_position_)/(last_correction_time - init_time).seconds();
+      avgVelocity_ = (position() - initial_position_)/(last_correction_time - init_time).seconds();
 
-    correction_count++;    
-    last_correction_time = time;
-    last_associated = associated;
+      correction_count++;    
+      last_correction_time = time;
+      last_associated = associated;
+    }
   }
 
 

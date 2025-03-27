@@ -96,7 +96,7 @@ ObstacleDetectorNode::ObstacleDetectorNode() : Node("obstacle_detector_node") {
 //   ROS_ASSERT(private_nh.getParam("bbox_target_frame", bbox_target_frame_));
 
   sub_lidar_points = this->create_subscription<sensor_msgs::msg::PointCloud2>(
-      "/rslidar_points", 1, std::bind(&ObstacleDetectorNode::lidarPointsCallback, this, std::placeholders::_1));
+      "/ouster/points", 1, std::bind(&ObstacleDetectorNode::lidarPointsCallback, this, std::placeholders::_1));
   pub_cloud_ground =
       this->create_publisher<sensor_msgs::msg::PointCloud2>("obstacle_detector/cloud_ground", 1);
   pub_cloud_clusters =
