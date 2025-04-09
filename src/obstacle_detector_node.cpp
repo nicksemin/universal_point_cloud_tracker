@@ -96,7 +96,7 @@ ObstacleDetectorNode::ObstacleDetectorNode() : Node("obstacle_detector_node") {
 //   ROS_ASSERT(private_nh.getParam("bbox_target_frame", bbox_target_frame_));
 
   sub_lidar_points = this->create_subscription<sensor_msgs::msg::PointCloud2>(
-      "/ouster/points", 1, std::bind(&ObstacleDetectorNode::lidarPointsCallback, this, std::placeholders::_1));
+      "/rslidar_points", 1, std::bind(&ObstacleDetectorNode::lidarPointsCallback, this, std::placeholders::_1));
   pub_cloud_ground =
       this->create_publisher<sensor_msgs::msg::PointCloud2>("obstacle_detector/cloud_ground", 1);
   pub_cloud_clusters =
@@ -164,11 +164,9 @@ visualization_msgs::msg::MarkerArray::ConstSharedPtr ObstacleDetectorNode::creat
 
         geometry_msgs::msg::Point point;
 
-        auto estimated_position = person->computeEstimatedPos(header.stamp);
-        person->setNewEstimatedPosition(estimated_position);
-        point.x = estimated_position.x();
-        point.y = estimated_position.y();
-        point.z = estimated_position.z();
+        point.x = person->position().x();
+        point.y = person->position().y();
+        point.z = person->position().z();
         markers.markers[0].points.push_back(point);
 
         visualization_msgs::msg::Marker text;

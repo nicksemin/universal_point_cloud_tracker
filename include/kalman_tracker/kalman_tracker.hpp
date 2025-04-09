@@ -6,6 +6,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <math/gaussian.hpp>
 #include "kalman_filter/kalman_filter.hpp"
+#include "correctionless_kalman_filter/correctionless_kalman_filter.hpp"
 
 namespace hdl_people_tracking {
 
@@ -21,6 +22,7 @@ namespace hdl_people_tracking {
 class KalmanTracker {
   // Use the ExtendedKalmanFilter from the kkl::alg namespace
   typedef kkl::alg::ExtendedKalmanFilter<double, 6, 2, 3> ExtendedKalmanFilter;
+  typedef kkl::alg::CorrectionlessKalmanFilter<double, 6, 2, 3> CorrectionlessKalmanFilter;
 public:
   /**
    * @brief constructor
@@ -42,6 +44,11 @@ public:
       avgVelocity_(Eigen::Vector3d::Zero()),
       isRemoved(false)
   {
+    // Definitions for correctionless LKF
+    Eigen::Matrix<double, 6, 6> transition = Eigen::Matrix<double, 6, 6>::Identity();
+    Eigen::Matrix<double, 6, 2> control = Eigen::Matrix<double, 6, 2>::Zero();
+    Eigen::Matrix<double, 3, 6> measurement = Eigen::Matrix<double, 3, 6>::Zero();
+    measurement.block<3, 3>(0, 0).setIdentity() * 0.2;
     // Process noise covariance matrix Q (6x6)
     Eigen::Matrix<double, 6, 6> process_noise = Eigen::Matrix<double, 6, 6>::Zero();
     process_noise.topLeftCorner(3, 3) = Eigen::Matrix3d::Identity() * 0.03;
@@ -91,6 +98,7 @@ public:
 
     // Create the EKF instance using the nonlinear functions.
     kalman_filter.reset(new ExtendedKalmanFilter(process_noise, measurement_noise, mean, cov, f, f_jac, h, h_jac));
+    correctionless_kalman_filter.reset(new CorrectionlessKalmanFilter(transition, control, measurement, process_noise, measurement_noise, mean, cov));
   }
   ~KalmanTracker() {}
 
@@ -115,7 +123,10 @@ public:
       kalman_filter->predict(control);
       last_associated = boost::any();
     } else {
-      
+      correctionless_kalman_filter->transitionMatrix(0, 3) = difftime;
+      correctionless_kalman_filter->transitionMatrix(1, 4) = difftime;
+      correctionless_kalman_filter->transitionMatrix(2, 5) = difftime;
+      correctionless_kalman_filter->predict(Eigen::Matrix<double, 2, 1>::Zero());
     }
     last_prediction_time = time;
   }
@@ -140,11 +151,6 @@ public:
       last_correction_time = time;
       last_associated = associated;
     }
-  }
-
-
-  Eigen::Vector3d computeEstimatedPos(const rclcpp::Time& time) {
-    return lastEstimatedLostPosition + avgVelocity_*(time - last_prediction_time).seconds();
   }
 
 public:
@@ -195,10 +201,6 @@ public:
     isRemoved = true;
   }
 
-  void setNewEstimatedPosition(Eigen::Vector3d newEstimatedPos) {
-      lastEstimatedLostPosition = newEstimatedPos;
-  }
-
 private:
   long id_;
 
@@ -218,6 +220,7 @@ private:
   bool isRemoved;
 
   std::unique_ptr<ExtendedKalmanFilter> kalman_filter;
+  std::unique_ptr<CorrectionlessKalmanFilter> correctionless_kalman_filter;
 };
 
 } // namespace hdl_people_tracking

@@ -57,7 +57,16 @@ public:
     for(auto& person : people) {
       person->predict(time);
     }
+    for (auto& removed_person : removed_people) {
+      removed_person->predict(time);
+    }
+
+    person->position().x();
+    person->position().y();
+    person->position().z();
   }
+
+  bool check_if_in_other_fov()
 
   /**
    * @brief correct people states
@@ -108,7 +117,8 @@ public:
     // We dont need to clear the container bc we want to know the position of each track after time
     
     for (auto it = remove_loc; it != people.end(); ++it) {
-      (*it)->setNewEstimatedPosition((*it)->position());
+      // (*it)->setNewEstimatedPosition((*it)->position());
+      (*it)->setAsRemoved();
     }
 
     // removed_people.clear();

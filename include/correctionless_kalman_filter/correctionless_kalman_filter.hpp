@@ -79,15 +79,15 @@ public:
   const MatrixKK& getMeasurementNoiseCov() const { return measurementNoiseCov; }
 
   /*			setter			*/
-  KalmanFilter& setMean( const VectorN& m ){ mean = m;			return *this; }
-  KalmanFilter& setCov( const MatrixNN& s ){ cov = s;			return *this; }
+  CorrectionlessKalmanFilter& setMean( const VectorN& m ){ mean = m;			return *this; }
+  CorrectionlessKalmanFilter& setCov( const MatrixNN& s ){ cov = s;			return *this; }
 
-  KalmanFilter& setTransitionMatrix( const MatrixNN& t ){ transitionMatrix = t;	return *this; }
-  KalmanFilter& setControlMatrix( const MatrixNM& c ){ controlMatrix = c;			return *this; }
-  KalmanFilter& setMeasurementMatrix( const MatrixKN& m ){ measurementMatrix = m;	return *this; }
+  CorrectionlessKalmanFilter& setTransitionMatrix( const MatrixNN& t ){ transitionMatrix = t;	return *this; }
+  CorrectionlessKalmanFilter& setControlMatrix( const MatrixNM& c ){ controlMatrix = c;			return *this; }
+  CorrectionlessKalmanFilter& setMeasurementMatrix( const MatrixKN& m ){ measurementMatrix = m;	return *this; }
 
-  KalmanFilter& setProcessNoiseCov( const MatrixNN& p ){ processNoiseCov = p;			return *this; }
-  KalmanFilter& setMeasurementNoiseCov( const MatrixKK& m ){ measurementNoiseCov = m;	return *this; }
+  CorrectionlessKalmanFilter& setProcessNoiseCov( const MatrixNN& p ){ processNoiseCov = p;			return *this; }
+  CorrectionlessKalmanFilter& setMeasurementNoiseCov( const MatrixKK& m ){ measurementNoiseCov = m;	return *this; }
 public:
   VectorN mean;			// mean of the state
   MatrixNN cov;			// covariance of the state
