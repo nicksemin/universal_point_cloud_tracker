@@ -43,6 +43,10 @@ ament_target_dependencies(detector_node rclcpp Eigen3 std_msgs PCL pcl_ros pcl_c
 # ament_target_dependencies(tracker_node rclcpp Eigen3 std_msgs PCL pcl_ros pcl_conversions geometry_msgs tf2 tf2_ros tf2_geometry_msgs visualization_msgs sensor_msgs tf2_sensor_msgs)
 
 install(TARGETS detector_node DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY launch
+        DESTINATION share/${PROJECT_NAME})
+install(DIRECTORY config
+        DESTINATION share/${PROJECT_NAME})
 
 target_link_libraries(detector_node ${PCL_LIBRARIES})
 # target_link_libraries(tracker_node ${PCL_LIBRARIES})

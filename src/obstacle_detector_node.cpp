@@ -18,6 +18,7 @@
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 #include <visualization_msgs/msg/marker.hpp>
+#include <geometry_msgs/msg/point.hpp>
 #include "sensor_msgs/msg/point_cloud2.hpp"
 #include "universal_point_cloud_tracker/obstacle_detector.hpp"
 #include "people_tracker/people_tracker.hpp"
@@ -60,7 +61,8 @@ class ObstacleDetectorNode : public rclcpp::Node {
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr tracks_publisher;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr lost_tracks_publisher;
   std::unique_ptr<hdl_people_tracking::PeopleTracker> tracker;
-
+  geometry_msgs::msg::Point other_pos_;
+  double radius_;
 
 visualization_msgs::msg::MarkerArray::ConstSharedPtr create_tracked_people_marker(const std_msgs::msg::Header& header);
   void lidarPointsCallback(
@@ -80,21 +82,21 @@ visualization_msgs::msg::MarkerArray::ConstSharedPtr create_tracked_people_marke
 };
 
 ObstacleDetectorNode::ObstacleDetectorNode() : Node("obstacle_detector_node") {
+  // ---- declare parameters with defaults ----
+    this->declare_parameter<double>("other_lidar.x", 0.0);
+    this->declare_parameter<double>("other_lidar.y", 0.0);
+    this->declare_parameter<double>("other_lidar.z", 0.0);
+    this->declare_parameter<double>("other_lidar.radius", 10.0);
 
-//   std::string lidar_points_topic;
-//   std::string cloud_ground_topic;
-//   std::string cloud_clusters_topic;
-//   std::string jsk_bboxes_topic;
-//   std::string autoware_objects_topic;
+    // ---- read them once at start-up ----
+    other_pos_.x = this->get_parameter("other_lidar.x").as_double();
+    other_pos_.y = this->get_parameter("other_lidar.y").as_double();
+    other_pos_.z = this->get_parameter("other_lidar.z").as_double();
+    radius_      = this->get_parameter("other_lidar.radius").as_double();
 
-//   ROS_ASSERT(private_nh.getParam("lidar_points_topic", lidar_points_topic));
-//   ROS_ASSERT(private_nh.getParam("cloud_ground_topic", cloud_ground_topic));
-//   ROS_ASSERT(private_nh.getParam("cloud_clusters_topic", cloud_clusters_topic));
-//   ROS_ASSERT(private_nh.getParam("jsk_bboxes_topic", jsk_bboxes_topic));
-//   ROS_ASSERT(
-//       private_nh.getParam("autoware_objects_topic", autoware_objects_topic));
-//   ROS_ASSERT(private_nh.getParam("bbox_target_frame", bbox_target_frame_));
-
+    RCLCPP_INFO(get_logger(),
+                "Other-lidar at (%.2f, %.2f, %.2f)  radius = %.2f m",
+                other_pos_.x, other_pos_.y, other_pos_.z, radius_);   
   sub_lidar_points = this->create_subscription<sensor_msgs::msg::PointCloud2>(
       "/rslidar_points", 1, std::bind(&ObstacleDetectorNode::lidarPointsCallback, this, std::placeholders::_1));
   pub_cloud_ground =

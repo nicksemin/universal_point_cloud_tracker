@@ -171,7 +171,7 @@ public:
   }
 
   Eigen::Vector3d position() const {
-    return (!isRemoved) ? kalman_filter->getState().head<3>() : correctionless_kalman_filter->mean.head<3>();
+    return (!isRemoved) ? kalman_filter->getState().head<3>() : correctionless_kalman_filter->getMean().head<3>();
   }
 
   Eigen::Vector3d velocity() const {

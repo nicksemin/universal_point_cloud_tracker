@@ -1,0 +1,7 @@
+detector_node:
+  ros__parameters:
+    other_lidar:
+      x:  3.0   # metres
+      y: -2.0
+      z:  1.2
+      radius: 12.5
