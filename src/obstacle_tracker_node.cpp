@@ -28,8 +28,9 @@ class ObstacleTracker : public rclcpp::Node
     ObstacleTracker()
     : Node("obstacle_tracker")
     {
+      auto qos = rclcpp::SensorDataQoS();
       subscription_ = this->create_subscription<sensor_msgs::msg::PointCloud2>(
-      "obstacle_detector/coud_clusters", 10, std::bind(&ObstacleTracker::topic_callback, this, _1));
+      "obstacle_detector/coud_clusters", qos, std::bind(&ObstacleTracker::topic_callback, this, _1));
       tracker.reset(new hdl_people_tracking::PeopleTracker());
     }
 
