@@ -98,7 +98,7 @@ ObstacleDetectorNode::ObstacleDetectorNode() : Node("obstacle_detector_node") {
                 "Other-lidar at (%.2f, %.2f, %.2f)  radius = %.2f m",
                 other_pos_.x, other_pos_.y, other_pos_.z, radius_);   
   sub_lidar_points = this->create_subscription<sensor_msgs::msg::PointCloud2>(
-      "/rslidar_points", 1, std::bind(&ObstacleDetectorNode::lidarPointsCallback, this, std::placeholders::_1));
+      "/ouster/points", 1, std::bind(&ObstacleDetectorNode::lidarPointsCallback, this, std::placeholders::_1));
   pub_cloud_ground =
       this->create_publisher<sensor_msgs::msg::PointCloud2>("obstacle_detector/cloud_ground", 1);
   pub_cloud_clusters =
@@ -155,6 +155,11 @@ visualization_msgs::msg::MarkerArray::ConstSharedPtr ObstacleDetectorNode::creat
 
         if (person->correctionCount() < 5) {
             continue;
+        }
+
+        if (person->in_other_fov(other_pos_, radius_)) {
+          RCLCPP_DEBUG(rclcpp::get_logger("obstacle_detector_logger"), "handed person to the other sensor");
+          continue;
         }
 
         std_msgs::msg::ColorRGBA rgba;

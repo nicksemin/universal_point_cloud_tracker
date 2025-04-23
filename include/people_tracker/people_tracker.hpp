@@ -62,10 +62,6 @@ public:
     }
   }
 
-  bool check_if_in_other_fov() {
-    return false;
-  }
-
   /**
    * @brief correct people states
    * @param time          current time

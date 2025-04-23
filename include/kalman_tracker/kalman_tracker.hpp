@@ -201,6 +201,15 @@ public:
     isRemoved = true;
   }
 
+  bool in_other_fov(const geometry_msgs::msg::Point& other_lidar, double radius) {
+    double dx = this->position().x() - other_lidar.x;
+    double dy = this->position().y() - other_lidar.y;
+    double dz = this->position().z() - other_lidar.z;
+    double dist = std::sqrt(dx*dx + dy*dy + dz*dz);
+
+    return (dist <= radius);
+  }
+
 private:
   long id_;
 
