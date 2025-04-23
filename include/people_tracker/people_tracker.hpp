@@ -60,13 +60,11 @@ public:
     for (auto& removed_person : removed_people) {
       removed_person->predict(time);
     }
-
-    person->position().x();
-    person->position().y();
-    person->position().z();
   }
 
-  bool check_if_in_other_fov()
+  bool check_if_in_other_fov() {
+    return false;
+  }
 
   /**
    * @brief correct people states
