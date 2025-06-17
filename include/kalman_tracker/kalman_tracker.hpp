@@ -42,6 +42,7 @@ public:
       last_position_(init_pos), 
       initial_position_(init_pos),
       avgVelocity_(Eigen::Vector3d::Zero()),
+      other_lidar_transform_(Eigen::Isometry3d::Identity()),  // Initialize the static transform
       isRemoved(false)
   {
     // Definitions for correctionless LKF
@@ -62,9 +63,6 @@ public:
     mean.head<3>() = init_pos;
     // Initial state covariance
     Eigen::Matrix<double, 6, 6> cov = Eigen::Matrix<double, 6, 6>::Identity() * 0.1;
-
-    Eigen::Vector3d lastEstimatedLostPosition = init_pos;
-
     // Define the nonlinear state transition and measurement functions.
     // Control vector is of size 2: u(0) holds dt, u(1) is unused.
     auto f = [](const Eigen::VectorXd& x, const Eigen::VectorXd& u) -> Eigen::VectorXd {
@@ -154,6 +152,11 @@ public:
   }
 
 public:
+  // Setter to allow the node to set the transform.
+  void setOtherLidarTransform(const Eigen::Isometry3d &tf) {
+      other_lidar_transform_ = tf;
+  }
+  
   long id() const {
     return id_;
   }
@@ -201,14 +204,18 @@ public:
     isRemoved = true;
   }
 
-  bool in_other_fov(const geometry_msgs::msg::Point& other_lidar, double radius) {
-    double dx = this->position().x() - other_lidar.x;
-    double dy = this->position().y() - other_lidar.y;
-    double dz = this->position().z() - other_lidar.z;
-    double dist = std::sqrt(dx*dx + dy*dy + dz*dz);
-
-    return (dist <= radius);
+  bool in_other_fov(double pointcloud_radius) {
+  try {
+      // Transform this tracker's position to the other lidar's frame.
+      Eigen::Vector3d pos_in_other = other_lidar_transform_ * position();
+      // Since the sensor's center is at (0,0,0) in its own frame, check if the distance
+      // from the origin is within the radius.
+      return (pos_in_other.norm() <= pointcloud_radius);
+  } catch (const std::exception &e) {
+      RCLCPP_ERROR(rclcpp::get_logger("KalmanTracker"), "Error reading transform: %s", e.what());
   }
+  return false;
+}
 
 private:
   long id_;
@@ -220,16 +227,16 @@ private:
 
   boost::any last_associated;          // associated detection data
 
-  Eigen::Vector3d lastEstimatedLostPosition;
   double total_distance_traversed_;
   Eigen::Vector3d last_position_;
   Eigen::Vector3d initial_position_;
   Eigen::Vector3d avgVelocity_;
+  // Static transform that will be read from a parameter.
+  Eigen::Isometry3d other_lidar_transform_;
 
   bool isRemoved;
 
   std::unique_ptr<ExtendedKalmanFilter> kalman_filter;
   std::unique_ptr<CorrectionlessKalmanFilter> correctionless_kalman_filter;
-};
-
-} // namespace hdl_people_tracking
+}; 
+}

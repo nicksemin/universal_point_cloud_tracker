@@ -82,31 +82,41 @@ visualization_msgs::msg::MarkerArray::ConstSharedPtr create_tracked_people_marke
 };
 
 ObstacleDetectorNode::ObstacleDetectorNode() : Node("obstacle_detector_node") {
-  // ---- declare parameters with defaults ----
-    this->declare_parameter<double>("other_lidar.x", 0.0);
-    this->declare_parameter<double>("other_lidar.y", 0.0);
-    this->declare_parameter<double>("other_lidar.z", 0.0);
+    // ---- declare the transform parameter with default value: [tx, ty, tz, roll, pitch, yaw] ----
+    this->declare_parameter<std::vector<double>>("other_lidar.transform", {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+    // Radius parameter.
     this->declare_parameter<double>("other_lidar.radius", 10.0);
+    // ---- read the transform parameter once at start-up ----
+    std::vector<double> tf_param = this->get_parameter("other_lidar.transform").as_double_array();
+    Eigen::Isometry3d transform = Eigen::Isometry3d::Identity();
+    if (tf_param.size() == 6) {
+         transform.translate(Eigen::Vector3d(tf_param[0], tf_param[1], tf_param[2]));
+         transform.rotate(
+             Eigen::AngleAxisd(tf_param[5], Eigen::Vector3d::UnitZ()) *
+             Eigen::AngleAxisd(tf_param[4], Eigen::Vector3d::UnitY()) *
+             Eigen::AngleAxisd(tf_param[3], Eigen::Vector3d::UnitX())
+         );
+    } else {
+         RCLCPP_WARN(get_logger(), "Parameter 'other_lidar.transform' does not have 6 elements. Using identity transform.");
+    }
 
-    // ---- read them once at start-up ----
-    other_pos_.x = this->get_parameter("other_lidar.x").as_double();
-    other_pos_.y = this->get_parameter("other_lidar.y").as_double();
-    other_pos_.z = this->get_parameter("other_lidar.z").as_double();
-    radius_      = this->get_parameter("other_lidar.radius").as_double();
+     // Read the radius parameter.
+    radius_ = this->get_parameter("other_lidar.radius").as_double();
 
     RCLCPP_INFO(get_logger(),
-                "Other-lidar at (%.2f, %.2f, %.2f)  radius = %.2f m",
-                other_pos_.x, other_pos_.y, other_pos_.z, radius_);   
+                "Using transform: tx: %.2f, ty: %.2f, tz: %.2f, roll: %.2f, pitch: %.2f, yaw: %.2f",
+                transform.translation().x(), transform.translation().y(),
+                transform.translation().z(),
+                std::atan2(transform.rotation().z(), transform.rotation().w()),
+                std::asin(-transform.rotation().x()),
+                std::atan2(transform.rotation().y(), transform.rotation().w()));   
+  auto qos = rclcpp::SensorDataQoS();              
   sub_lidar_points = this->create_subscription<sensor_msgs::msg::PointCloud2>(
-      "/ouster/points", 1, std::bind(&ObstacleDetectorNode::lidarPointsCallback, this, std::placeholders::_1));
+      "/ouster/points", qos, std::bind(&ObstacleDetectorNode::lidarPointsCallback, this, std::placeholders::_1));
   pub_cloud_ground =
       this->create_publisher<sensor_msgs::msg::PointCloud2>("obstacle_detector/cloud_ground", 1);
   pub_cloud_clusters =
       this->create_publisher<sensor_msgs::msg::PointCloud2>("obstacle_detector/coud_clusters", 1);
-//   pub_jsk_bboxes =
-//       nh->create_publisher<jsk_recognition_msgs::BoundingBoxArray>(jsk_bboxes_topic, 1);
-//   pub_autoware_objects = nh->create_publisher<autoware_msgs::DetectedObjectArray>(
-//       autoware_objects_topic, 1);
   marker_array_pub_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("/marker_array", 1);
   tracks_publisher = this->create_publisher<visualization_msgs::msg::MarkerArray>("/tracks", 1);
   lost_tracks_publisher = this->create_publisher<visualization_msgs::msg::MarkerArray>("/lost_tracks", 1);
@@ -157,7 +167,7 @@ visualization_msgs::msg::MarkerArray::ConstSharedPtr ObstacleDetectorNode::creat
             continue;
         }
 
-        if (person->in_other_fov(other_pos_, radius_)) {
+        if (person->in_other_fov(radius_)) {
           RCLCPP_DEBUG(rclcpp::get_logger("obstacle_detector_logger"), "handed person to the other sensor");
           continue;
         }
