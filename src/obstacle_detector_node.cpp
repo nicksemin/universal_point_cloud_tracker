@@ -18,10 +18,14 @@
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 #include <visualization_msgs/msg/marker.hpp>
+#include <geometry_msgs/msg/point.hpp>
 #include "sensor_msgs/msg/point_cloud2.hpp"
 #include "universal_point_cloud_tracker/obstacle_detector.hpp"
 #include "people_tracker/people_tracker.hpp"
 #include <functional>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
 
 namespace lidar_obstacle_detector {
 
@@ -60,7 +64,11 @@ class ObstacleDetectorNode : public rclcpp::Node {
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr tracks_publisher;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr lost_tracks_publisher;
   std::unique_ptr<hdl_people_tracking::PeopleTracker> tracker;
-
+  geometry_msgs::msg::Point other_pos_;
+  double radius_;
+  std::string handover_output_file_;
+  std::string handover_input_file_;
+  Eigen::Isometry3d other_lidar_transform_;
 
 visualization_msgs::msg::MarkerArray::ConstSharedPtr create_tracked_people_marker(const std_msgs::msg::Header& header);
   void lidarPointsCallback(
@@ -76,39 +84,70 @@ visualization_msgs::msg::MarkerArray::ConstSharedPtr create_tracked_people_marke
   void publishDetectedObjects(
       std::vector<pcl::PointCloud<pcl::PointXYZ>::Ptr> &&cloud_clusters,
       const std_msgs::msg::Header &header);
-  // visualization_msgs::msg::MarkerArray::ConstSharedPtr create_lost_tracks_marker(const std_msgs::msg::Header &header);    
+  struct AvailableTrack {
+    long id;
+    Eigen::Vector3d position;
+    double timestamp;
+  };
+  
+  visualization_msgs::msg::MarkerArray::ConstSharedPtr create_lost_tracks_marker(const std_msgs::msg::Header &header);    
+  void writeTrackHandover(long track_id, const Eigen::Vector3d& position, const rclcpp::Time& timestamp);
+  std::vector<AvailableTrack> readAvailableTracksWithPositions();
 };
 
 ObstacleDetectorNode::ObstacleDetectorNode() : Node("obstacle_detector_node") {
+    // ---- declare the transform parameter with default value: [tx, ty, tz, roll, pitch, yaw] ----
+    this->declare_parameter<std::vector<double>>("other_lidar.transform", {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
+    // Radius parameter.
+    this->declare_parameter<double>("other_lidar.radius", 10.0);
+    // Output file parameter
+    this->declare_parameter<std::string>("other_lidar.handover_output_file", "/tmp/track_handovers.txt");
+    // Input file parameter
+    this->declare_parameter<std::string>("other_lidar.handover_input_file", "/tmp/track_handovers_input.txt");
+    
+    // ---- read the transform parameter once at start-up ----
+    std::vector<double> tf_param = this->get_parameter("other_lidar.transform").as_double_array();
+    other_lidar_transform_ = Eigen::Isometry3d::Identity();
+    if (tf_param.size() == 6) {
+         other_lidar_transform_.translate(Eigen::Vector3d(tf_param[0], tf_param[1], tf_param[2]));
+         other_lidar_transform_.rotate(
+             Eigen::AngleAxisd(tf_param[5], Eigen::Vector3d::UnitZ()) *
+             Eigen::AngleAxisd(tf_param[4], Eigen::Vector3d::UnitY()) *
+             Eigen::AngleAxisd(tf_param[3], Eigen::Vector3d::UnitX())
+         );
+    } else {
+         RCLCPP_WARN(get_logger(), "Parameter 'other_lidar.transform' does not have 6 elements. Using identity transform.");
+    }
 
-//   std::string lidar_points_topic;
-//   std::string cloud_ground_topic;
-//   std::string cloud_clusters_topic;
-//   std::string jsk_bboxes_topic;
-//   std::string autoware_objects_topic;
+     // Read the radius parameter.
+    radius_ = this->get_parameter("other_lidar.radius").as_double();
+    
+    // Read the output file parameter
+    handover_output_file_ = this->get_parameter("other_lidar.handover_output_file").as_string();
+    // Read the input file parameter
+    handover_input_file_ = this->get_parameter("other_lidar.handover_input_file").as_string();
 
-//   ROS_ASSERT(private_nh.getParam("lidar_points_topic", lidar_points_topic));
-//   ROS_ASSERT(private_nh.getParam("cloud_ground_topic", cloud_ground_topic));
-//   ROS_ASSERT(private_nh.getParam("cloud_clusters_topic", cloud_clusters_topic));
-//   ROS_ASSERT(private_nh.getParam("jsk_bboxes_topic", jsk_bboxes_topic));
-//   ROS_ASSERT(
-//       private_nh.getParam("autoware_objects_topic", autoware_objects_topic));
-//   ROS_ASSERT(private_nh.getParam("bbox_target_frame", bbox_target_frame_));
-
+    // RCLCPP_INFO(get_logger(),
+    //             "Using transform: tx: %.2f, ty: %.2f, tz: %.2f, roll: %.2f, pitch: %.2f, yaw: %.2f",
+    //             transform.translation().x(), transform.translation().y(),
+    //             transform.translation().z(),
+    //             std::atan2(transform.rotation().z(), transform.rotation().w()),
+    //             std::asin(-transform.rotation().x()),
+    //             std::atan2(transform.rotation().y(), transform.rotation().w()));   
+  auto qos = rclcpp::SensorDataQoS();              
   sub_lidar_points = this->create_subscription<sensor_msgs::msg::PointCloud2>(
-      "/lidar_points", 1, std::bind(&ObstacleDetectorNode::lidarPointsCallback, this, std::placeholders::_1));
+      "/ouster/points", qos, std::bind(&ObstacleDetectorNode::lidarPointsCallback, this, std::placeholders::_1));
   pub_cloud_ground =
       this->create_publisher<sensor_msgs::msg::PointCloud2>("obstacle_detector/cloud_ground", 1);
   pub_cloud_clusters =
       this->create_publisher<sensor_msgs::msg::PointCloud2>("obstacle_detector/coud_clusters", 1);
-//   pub_jsk_bboxes =
-//       nh->create_publisher<jsk_recognition_msgs::BoundingBoxArray>(jsk_bboxes_topic, 1);
-//   pub_autoware_objects = nh->create_publisher<autoware_msgs::DetectedObjectArray>(
-//       autoware_objects_topic, 1);
   marker_array_pub_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("/marker_array", 1);
   tracks_publisher = this->create_publisher<visualization_msgs::msg::MarkerArray>("/tracks", 1);
   lost_tracks_publisher = this->create_publisher<visualization_msgs::msg::MarkerArray>("/lost_tracks", 1);
   tracker.reset(new hdl_people_tracking::PeopleTracker());
+  
+  // Set the transformation for all future tracks
+  tracker->setOtherLidarTransform(other_lidar_transform_);
 
   std::shared_ptr<rclcpp::Clock> clock = std::make_shared<rclcpp::Clock>(RCL_ROS_TIME);
 
@@ -121,80 +160,85 @@ ObstacleDetectorNode::ObstacleDetectorNode() : Node("obstacle_detector_node") {
   bbox_target_frame_ = "hesai_lidar";
 }
 
-// visualization_msgs::msg::MarkerArray::ConstSharedPtr ObstacleDetectorNode::create_lost_tracks_marker(
-//   const std_msgs::msg::Header &header
-// ) {
-//    auto markers_ptr = std::make_shared<visualization_msgs::msg::MarkerArray>();
-//     visualization_msgs::msg::MarkerArray& markers = *markers_ptr;
+visualization_msgs::msg::MarkerArray::ConstSharedPtr ObstacleDetectorNode::create_lost_tracks_marker(
+  const std_msgs::msg::Header &header
+) {
+   auto markers_ptr = std::make_shared<visualization_msgs::msg::MarkerArray>();
+    visualization_msgs::msg::MarkerArray& markers = *markers_ptr;
 
-//     markers.markers.reserve(tracker->removed_people.size() + 1);
-//     markers.markers.resize(1);
+    markers.markers.reserve(tracker->removed_people.size() + 1);
+    markers.markers.resize(1);
 
-//     visualization_msgs::msg::Marker& boxes = markers.markers[0];
-//     boxes.header = header;
-//     boxes.action = visualization_msgs::msg::Marker::ADD;
-//     boxes.lifetime = rclcpp::Duration::from_seconds(1.0);  // ✅ ROS 2 duration
+    visualization_msgs::msg::Marker& boxes = markers.markers[0];
+    boxes.header = header;
+    boxes.action = visualization_msgs::msg::Marker::ADD;
+    boxes.lifetime = rclcpp::Duration::from_seconds(1.0);  // ✅ ROS 2 duration
 
-//     boxes.ns = "boxes";
-//     boxes.type = visualization_msgs::msg::Marker::CUBE_LIST;
-//     boxes.colors.reserve(tracker->removed_people.size());
-//     boxes.points.reserve(tracker->removed_people.size());
+    boxes.ns = "boxes";
+    boxes.type = visualization_msgs::msg::Marker::CUBE_LIST;
+    boxes.colors.reserve(tracker->removed_people.size());
+    boxes.points.reserve(tracker->removed_people.size());
 
-//     boxes.pose.position.z = 0.0f;
-//     boxes.pose.orientation.w = 1.0f;
+    boxes.pose.position.z = 0.0f;
+    boxes.pose.orientation.w = 1.0f;
 
-//     boxes.scale.x = 0.5;
-//     boxes.scale.y = 0.5;
-//     boxes.scale.z = 1.2;
+    boxes.scale.x = 0.5;
+    boxes.scale.y = 0.5;
+    boxes.scale.z = 1.2;
 
-//     for (int i = 0; i < tracker->removed_people.size(); i++) {
-//         const auto& person = tracker->removed_people[i];
-//         // const auto& color = color_palette[person->id() % color_palette.size()];
+    for (int i = 0; i < tracker->removed_people.size(); i++) {
+        const auto& person = tracker->removed_people[i];
+        // const auto& color = color_palette[person->id() % color_palette.size()];
 
-//         if (person->correctionCount() < 5) {
-//             continue;
-//         }
+        if (person->correctionCount() < 5) {
+            continue;
+        }
 
-//         std_msgs::msg::ColorRGBA rgba;
-//         rgba.r = 0.0;
-//         rgba.g = 1.0;
-//         rgba.b = 0.0;
-//         rgba.a = 0.6f;
-//         markers.markers[0].colors.push_back(rgba);
+        if (person->in_other_fov(radius_)) {
+          RCLCPP_DEBUG(rclcpp::get_logger("obstacle_detector_logger"), "handed person to the other sensor");
+          writeTrackHandover(person->id(), person->position(), header.stamp);
+          continue;
+        }
 
-//         geometry_msgs::msg::Point point;
+        std_msgs::msg::ColorRGBA rgba;
+        rgba.r = 0.0;
+        rgba.g = 1.0;
+        rgba.b = 0.0;
+        rgba.a = 0.6f;
+        markers.markers[0].colors.push_back(rgba);
 
-//         auto estimated_position = person->computeEstimatedPos(header.stamp);
-//         point.x = estimated_position.x();
-//         point.y = estimated_position.y();
-//         point.z = estimated_position.z();
-//         markers.markers[0].points.push_back(point);
+        geometry_msgs::msg::Point point;
 
-//         visualization_msgs::msg::Marker text;
-//         text.header = markers.markers[0].header;
-//         text.action = visualization_msgs::msg::Marker::ADD;
-//         text.lifetime = rclcpp::Duration::from_seconds(1.0);  // ✅ ROS 2 duration
+        point.x = person->position().x();
+        point.y = person->position().y();
+        point.z = person->position().z();
+        markers.markers[0].points.push_back(point);
 
-//         std::ostringstream ns_stream;
-//         ns_stream << "text" << person->id();
-//         text.ns = ns_stream.str();
+        visualization_msgs::msg::Marker text;
+        text.header = markers.markers[0].header;
+        text.action = visualization_msgs::msg::Marker::ADD;
+        text.lifetime = rclcpp::Duration::from_seconds(1.0);  // ✅ ROS 2 duration
 
-//         text.type = visualization_msgs::msg::Marker::TEXT_VIEW_FACING;
-//         text.scale.z = 0.5;
+        std::ostringstream ns_stream;
+        ns_stream << "text" << person->id();
+        text.ns = ns_stream.str();
 
-//         text.pose.position = point;
-//         text.pose.position.z += 0.7;
-//         text.color.r = text.color.g = text.color.b = text.color.a = 1.0;
+        text.type = visualization_msgs::msg::Marker::TEXT_VIEW_FACING;
+        text.scale.z = 0.5;
 
-//         std::ostringstream text_stream;
-//         text_stream << "id:" << person->id();
-//         text.text = text_stream.str();
+        text.pose.position = point;
+        text.pose.position.z += 0.7;
+        text.color.r = text.color.g = text.color.b = text.color.a = 1.0;
 
-//         markers.markers.push_back(text);
-//     }
+        std::ostringstream text_stream;
+        text_stream << "id:" << person->id();
+        text.text = text_stream.str();
 
-//     return markers_ptr;
-// }
+        markers.markers.push_back(text);
+    }
+
+    return markers_ptr;
+}
 
 void ObstacleDetectorNode::lidarPointsCallback(
     const sensor_msgs::msg::PointCloud2::SharedPtr lidar_points) {
@@ -245,6 +289,21 @@ void ObstacleDetectorNode::lidarPointsCallback(
   }
 
   RCLCPP_INFO(rclcpp::get_logger("obstacle_detector_logger"), "Starting the tracker");
+
+  // Read available tracks from other sensors and set them in the tracker
+  auto available_tracks = readAvailableTracksWithPositions();
+  
+  // Convert AvailableTrack structs to PeopleTracker's format
+  std::vector<hdl_people_tracking::PeopleTracker::AvailableTrack> tracker_available_tracks;
+  for (const auto& track : available_tracks) {
+    hdl_people_tracking::PeopleTracker::AvailableTrack tracker_track;
+    tracker_track.id = track.id;
+    tracker_track.position = track.position;
+    tracker_track.timestamp = track.timestamp;
+    tracker_available_tracks.push_back(tracker_track);
+  }
+  
+  tracker->setAvailableTracks(tracker_available_tracks);
 
   tracker->predict(lidar_points->header.stamp);
   tracker->correct(lidar_points->header.stamp, tracking_boxes);
@@ -445,11 +504,90 @@ void ObstacleDetectorNode::publishDetectedObjects(
   marker_array_pub_->publish(marker_array);
 
   tracks_publisher->publish(*(create_tracked_people_marker(header)));
-  // lost_tracks_publisher->publish(*(create_lost_tracks_marker(header)));
+  lost_tracks_publisher->publish(*(create_lost_tracks_marker(header)));
 
   // Update previous bounding boxes
   prev_boxes_.swap(curr_boxes_);
   curr_boxes_.clear();
+}
+
+void ObstacleDetectorNode::writeTrackHandover(long track_id, const Eigen::Vector3d& position, const rclcpp::Time& timestamp) {
+  std::ofstream file(handover_output_file_, std::ios::app);
+  if (file.is_open()) {
+    // Transform position to the other LiDAR's coordinate frame
+    Eigen::Vector3d transformed_position = other_lidar_transform_ * position;
+    
+    // Write timestamp, track ID, and coordinates (in other LiDAR frame)
+    file << std::fixed << std::setprecision(6)
+         << timestamp.seconds() << ","
+         << track_id << ","
+         << transformed_position.x() << ","
+         << transformed_position.y() << ","
+         << transformed_position.z() << ","
+         << position.x() << ","
+         << position.y() << ","
+         << position.z() << std::endl;
+    
+    file.close();
+    
+    RCLCPP_INFO(get_logger(), "Track %ld handed over at position [%.2f, %.2f, %.2f] -> [%.2f, %.2f, %.2f]",
+                track_id, 
+                position.x(), position.y(), position.z(),
+                transformed_position.x(), transformed_position.y(), transformed_position.z());
+  } else {
+    RCLCPP_ERROR(get_logger(), "Failed to open handover output file: %s", handover_output_file_.c_str());
+  }
+}
+
+std::vector<ObstacleDetectorNode::AvailableTrack> ObstacleDetectorNode::readAvailableTracksWithPositions() {
+  std::vector<AvailableTrack> available_tracks;
+  std::ifstream file(handover_input_file_);
+  
+  if (!file.is_open()) {
+    RCLCPP_DEBUG(get_logger(), "Could not open handover input file: %s", handover_input_file_.c_str());
+    return available_tracks;
+  }
+  
+  std::string line;
+  while (std::getline(file, line)) {
+    if (line.empty()) continue;
+    
+    // Parse CSV format: timestamp,track_id,transformed_x,transformed_y,transformed_z,orig_x,orig_y,orig_z
+    std::stringstream ss(line);
+    std::string timestamp_str, track_id_str, tx_str, ty_str, tz_str, ox_str, oy_str, oz_str;
+    
+    if (std::getline(ss, timestamp_str, ',') && 
+        std::getline(ss, track_id_str, ',') &&
+        std::getline(ss, tx_str, ',') &&
+        std::getline(ss, ty_str, ',') &&
+        std::getline(ss, tz_str, ',') &&
+        std::getline(ss, ox_str, ',') &&
+        std::getline(ss, oy_str, ',') &&
+        std::getline(ss, oz_str, ',')) {
+      try {
+        AvailableTrack track;
+        track.timestamp = std::stod(timestamp_str);
+        track.id = std::stol(track_id_str);
+        // Use the transformed position (in our coordinate frame)
+        track.position = Eigen::Vector3d(std::stod(tx_str), std::stod(ty_str), std::stod(tz_str));
+        available_tracks.push_back(track);
+      } catch (const std::exception& e) {
+        RCLCPP_WARN(get_logger(), "Failed to parse track from line: %s", line.c_str());
+      }
+    }
+  }
+  
+  file.close();
+  
+  // Clear the file after reading to prevent reusing the same tracks
+  std::ofstream clear_file(handover_input_file_, std::ios::trunc);
+  clear_file.close();
+  
+  if (!available_tracks.empty()) {
+    RCLCPP_INFO(get_logger(), "Read %zu available tracks with positions from handover file", available_tracks.size());
+  }
+  
+  return available_tracks;
 }
 
 }  // namespace lidar_obstacle_detector
