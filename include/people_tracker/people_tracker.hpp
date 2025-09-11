@@ -3,6 +3,7 @@
 
 #include <vector>
 #include <unordered_map>
+#include <limits>
 #include <Eigen/Dense>
 #include <boost/optional.hpp>
 // #include <opencv2/opencv.hpp>
@@ -44,6 +45,7 @@ public:
     id_gen = 0;
     human_radius = 0.4;
     remove_trace_thresh = 1.0;
+    other_lidar_transform_ = Eigen::Isometry3d::Identity();
 
     data_association.reset(new kkl::alg::NearestNeighborAssociation<KalmanTracker::Ptr, Box>());
 //    data_association.reset(new kkl::alg::GlobalNearestNeighborAssociation<KalmanTracker::Ptr, VisualDetection>());
@@ -60,6 +62,35 @@ public:
     for (auto& removed_person : removed_people) {
       removed_person->predict(time);
     }
+  }
+
+  /**
+   * @brief set the transformation to other LiDAR for all trackers
+   * @param transform    transformation matrix
+   */
+  void setOtherLidarTransform(const Eigen::Isometry3d& transform) {
+    other_lidar_transform_ = transform;
+    // Set transform for existing trackers
+    for(auto& person : people) {
+      person->setOtherLidarTransform(transform);
+    }
+    for(auto& person : removed_people) {
+      person->setOtherLidarTransform(transform);
+    }
+  }
+
+  struct AvailableTrack {
+    long id;
+    Eigen::Vector3d position;
+    double timestamp;
+  };
+
+  /**
+   * @brief set available tracks for reuse (with position information)
+   * @param available_tracks    vector of available tracks from other sensors
+   */
+  void setAvailableTracks(const std::vector<AvailableTrack>& available_tracks) {
+    available_tracks_ = available_tracks;
   }
 
   /**
@@ -98,8 +129,32 @@ public:
           continue;
         }
 
-        // generate a new track
-        KalmanTracker::Ptr tracker(new KalmanTracker(id_gen++, time, observation_pos));
+        // Find the nearest available track based on position
+        long track_id = id_gen++;
+        double min_distance = std::numeric_limits<double>::max();
+        int best_track_idx = -1;
+        
+        for (int idx = 0; idx < available_tracks_.size(); idx++) {
+          double distance = (available_tracks_[idx].position - observation_pos).norm();
+          if (distance < min_distance && distance < human_radius * 3.0) {  // Within reasonable distance
+            min_distance = distance;
+            best_track_idx = idx;
+          }
+        }
+        
+        if (best_track_idx >= 0) {
+          track_id = available_tracks_[best_track_idx].id;
+          RCLCPP_INFO(rclcpp::get_logger("people_tracker"), 
+                     "Reusing track ID %ld for new detection (distance: %.2fm)", 
+                     track_id, min_distance);
+          // Remove the used track from available list
+          available_tracks_.erase(available_tracks_.begin() + best_track_idx);
+        } else {
+          track_id = id_gen++;
+        }
+        
+        KalmanTracker::Ptr tracker(new KalmanTracker(track_id, time, observation_pos));
+        tracker->setOtherLidarTransform(other_lidar_transform_);
         people.push_back(tracker);
       }
     }
@@ -128,6 +183,10 @@ public:
   std::vector<KalmanTracker::Ptr> people;
   std::vector<KalmanTracker::Ptr> removed_people;
   std::unique_ptr<kkl::alg::DataAssociation<KalmanTracker::Ptr, Box>> data_association;
+
+private:
+  Eigen::Isometry3d other_lidar_transform_;  // Transform to other LiDAR location
+  std::vector<AvailableTrack> available_tracks_;    // Available tracks from other sensors
 };
 
 }

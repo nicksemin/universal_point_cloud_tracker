@@ -1,7 +1,7 @@
 detector_node:
   ros__parameters:
     other_lidar:
-      x:  3.0   # metres
-      y: -2.0
-      z:  1.2
+      transform: [3.0, -2.0, 1.2, 0.0, 0.0, 0.0]  # [x, y, z, roll, pitch, yaw]
       radius: 12.5
+      handover_output_file: "/tmp/track_handovers.txt"
+      handover_input_file: "/tmp/track_handovers_input.txt"

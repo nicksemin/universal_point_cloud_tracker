@@ -23,6 +23,9 @@
 #include "universal_point_cloud_tracker/obstacle_detector.hpp"
 #include "people_tracker/people_tracker.hpp"
 #include <functional>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
 
 namespace lidar_obstacle_detector {
 
@@ -63,6 +66,9 @@ class ObstacleDetectorNode : public rclcpp::Node {
   std::unique_ptr<hdl_people_tracking::PeopleTracker> tracker;
   geometry_msgs::msg::Point other_pos_;
   double radius_;
+  std::string handover_output_file_;
+  std::string handover_input_file_;
+  Eigen::Isometry3d other_lidar_transform_;
 
 visualization_msgs::msg::MarkerArray::ConstSharedPtr create_tracked_people_marker(const std_msgs::msg::Header& header);
   void lidarPointsCallback(
@@ -78,7 +84,15 @@ visualization_msgs::msg::MarkerArray::ConstSharedPtr create_tracked_people_marke
   void publishDetectedObjects(
       std::vector<pcl::PointCloud<pcl::PointXYZ>::Ptr> &&cloud_clusters,
       const std_msgs::msg::Header &header);
+  struct AvailableTrack {
+    long id;
+    Eigen::Vector3d position;
+    double timestamp;
+  };
+  
   visualization_msgs::msg::MarkerArray::ConstSharedPtr create_lost_tracks_marker(const std_msgs::msg::Header &header);    
+  void writeTrackHandover(long track_id, const Eigen::Vector3d& position, const rclcpp::Time& timestamp);
+  std::vector<AvailableTrack> readAvailableTracksWithPositions();
 };
 
 ObstacleDetectorNode::ObstacleDetectorNode() : Node("obstacle_detector_node") {
@@ -86,12 +100,17 @@ ObstacleDetectorNode::ObstacleDetectorNode() : Node("obstacle_detector_node") {
     this->declare_parameter<std::vector<double>>("other_lidar.transform", {0.0, 0.0, 0.0, 0.0, 0.0, 0.0});
     // Radius parameter.
     this->declare_parameter<double>("other_lidar.radius", 10.0);
+    // Output file parameter
+    this->declare_parameter<std::string>("other_lidar.handover_output_file", "/tmp/track_handovers.txt");
+    // Input file parameter
+    this->declare_parameter<std::string>("other_lidar.handover_input_file", "/tmp/track_handovers_input.txt");
+    
     // ---- read the transform parameter once at start-up ----
     std::vector<double> tf_param = this->get_parameter("other_lidar.transform").as_double_array();
-    Eigen::Isometry3d transform = Eigen::Isometry3d::Identity();
+    other_lidar_transform_ = Eigen::Isometry3d::Identity();
     if (tf_param.size() == 6) {
-         transform.translate(Eigen::Vector3d(tf_param[0], tf_param[1], tf_param[2]));
-         transform.rotate(
+         other_lidar_transform_.translate(Eigen::Vector3d(tf_param[0], tf_param[1], tf_param[2]));
+         other_lidar_transform_.rotate(
              Eigen::AngleAxisd(tf_param[5], Eigen::Vector3d::UnitZ()) *
              Eigen::AngleAxisd(tf_param[4], Eigen::Vector3d::UnitY()) *
              Eigen::AngleAxisd(tf_param[3], Eigen::Vector3d::UnitX())
@@ -102,14 +121,19 @@ ObstacleDetectorNode::ObstacleDetectorNode() : Node("obstacle_detector_node") {
 
      // Read the radius parameter.
     radius_ = this->get_parameter("other_lidar.radius").as_double();
+    
+    // Read the output file parameter
+    handover_output_file_ = this->get_parameter("other_lidar.handover_output_file").as_string();
+    // Read the input file parameter
+    handover_input_file_ = this->get_parameter("other_lidar.handover_input_file").as_string();
 
-    RCLCPP_INFO(get_logger(),
-                "Using transform: tx: %.2f, ty: %.2f, tz: %.2f, roll: %.2f, pitch: %.2f, yaw: %.2f",
-                transform.translation().x(), transform.translation().y(),
-                transform.translation().z(),
-                std::atan2(transform.rotation().z(), transform.rotation().w()),
-                std::asin(-transform.rotation().x()),
-                std::atan2(transform.rotation().y(), transform.rotation().w()));   
+    // RCLCPP_INFO(get_logger(),
+    //             "Using transform: tx: %.2f, ty: %.2f, tz: %.2f, roll: %.2f, pitch: %.2f, yaw: %.2f",
+    //             transform.translation().x(), transform.translation().y(),
+    //             transform.translation().z(),
+    //             std::atan2(transform.rotation().z(), transform.rotation().w()),
+    //             std::asin(-transform.rotation().x()),
+    //             std::atan2(transform.rotation().y(), transform.rotation().w()));   
   auto qos = rclcpp::SensorDataQoS();              
   sub_lidar_points = this->create_subscription<sensor_msgs::msg::PointCloud2>(
       "/ouster/points", qos, std::bind(&ObstacleDetectorNode::lidarPointsCallback, this, std::placeholders::_1));
@@ -121,6 +145,9 @@ ObstacleDetectorNode::ObstacleDetectorNode() : Node("obstacle_detector_node") {
   tracks_publisher = this->create_publisher<visualization_msgs::msg::MarkerArray>("/tracks", 1);
   lost_tracks_publisher = this->create_publisher<visualization_msgs::msg::MarkerArray>("/lost_tracks", 1);
   tracker.reset(new hdl_people_tracking::PeopleTracker());
+  
+  // Set the transformation for all future tracks
+  tracker->setOtherLidarTransform(other_lidar_transform_);
 
   std::shared_ptr<rclcpp::Clock> clock = std::make_shared<rclcpp::Clock>(RCL_ROS_TIME);
 
@@ -169,6 +196,7 @@ visualization_msgs::msg::MarkerArray::ConstSharedPtr ObstacleDetectorNode::creat
 
         if (person->in_other_fov(radius_)) {
           RCLCPP_DEBUG(rclcpp::get_logger("obstacle_detector_logger"), "handed person to the other sensor");
+          writeTrackHandover(person->id(), person->position(), header.stamp);
           continue;
         }
 
@@ -261,6 +289,21 @@ void ObstacleDetectorNode::lidarPointsCallback(
   }
 
   RCLCPP_INFO(rclcpp::get_logger("obstacle_detector_logger"), "Starting the tracker");
+
+  // Read available tracks from other sensors and set them in the tracker
+  auto available_tracks = readAvailableTracksWithPositions();
+  
+  // Convert AvailableTrack structs to PeopleTracker's format
+  std::vector<hdl_people_tracking::PeopleTracker::AvailableTrack> tracker_available_tracks;
+  for (const auto& track : available_tracks) {
+    hdl_people_tracking::PeopleTracker::AvailableTrack tracker_track;
+    tracker_track.id = track.id;
+    tracker_track.position = track.position;
+    tracker_track.timestamp = track.timestamp;
+    tracker_available_tracks.push_back(tracker_track);
+  }
+  
+  tracker->setAvailableTracks(tracker_available_tracks);
 
   tracker->predict(lidar_points->header.stamp);
   tracker->correct(lidar_points->header.stamp, tracking_boxes);
@@ -466,6 +509,85 @@ void ObstacleDetectorNode::publishDetectedObjects(
   // Update previous bounding boxes
   prev_boxes_.swap(curr_boxes_);
   curr_boxes_.clear();
+}
+
+void ObstacleDetectorNode::writeTrackHandover(long track_id, const Eigen::Vector3d& position, const rclcpp::Time& timestamp) {
+  std::ofstream file(handover_output_file_, std::ios::app);
+  if (file.is_open()) {
+    // Transform position to the other LiDAR's coordinate frame
+    Eigen::Vector3d transformed_position = other_lidar_transform_ * position;
+    
+    // Write timestamp, track ID, and coordinates (in other LiDAR frame)
+    file << std::fixed << std::setprecision(6)
+         << timestamp.seconds() << ","
+         << track_id << ","
+         << transformed_position.x() << ","
+         << transformed_position.y() << ","
+         << transformed_position.z() << ","
+         << position.x() << ","
+         << position.y() << ","
+         << position.z() << std::endl;
+    
+    file.close();
+    
+    RCLCPP_INFO(get_logger(), "Track %ld handed over at position [%.2f, %.2f, %.2f] -> [%.2f, %.2f, %.2f]",
+                track_id, 
+                position.x(), position.y(), position.z(),
+                transformed_position.x(), transformed_position.y(), transformed_position.z());
+  } else {
+    RCLCPP_ERROR(get_logger(), "Failed to open handover output file: %s", handover_output_file_.c_str());
+  }
+}
+
+std::vector<ObstacleDetectorNode::AvailableTrack> ObstacleDetectorNode::readAvailableTracksWithPositions() {
+  std::vector<AvailableTrack> available_tracks;
+  std::ifstream file(handover_input_file_);
+  
+  if (!file.is_open()) {
+    RCLCPP_DEBUG(get_logger(), "Could not open handover input file: %s", handover_input_file_.c_str());
+    return available_tracks;
+  }
+  
+  std::string line;
+  while (std::getline(file, line)) {
+    if (line.empty()) continue;
+    
+    // Parse CSV format: timestamp,track_id,transformed_x,transformed_y,transformed_z,orig_x,orig_y,orig_z
+    std::stringstream ss(line);
+    std::string timestamp_str, track_id_str, tx_str, ty_str, tz_str, ox_str, oy_str, oz_str;
+    
+    if (std::getline(ss, timestamp_str, ',') && 
+        std::getline(ss, track_id_str, ',') &&
+        std::getline(ss, tx_str, ',') &&
+        std::getline(ss, ty_str, ',') &&
+        std::getline(ss, tz_str, ',') &&
+        std::getline(ss, ox_str, ',') &&
+        std::getline(ss, oy_str, ',') &&
+        std::getline(ss, oz_str, ',')) {
+      try {
+        AvailableTrack track;
+        track.timestamp = std::stod(timestamp_str);
+        track.id = std::stol(track_id_str);
+        // Use the transformed position (in our coordinate frame)
+        track.position = Eigen::Vector3d(std::stod(tx_str), std::stod(ty_str), std::stod(tz_str));
+        available_tracks.push_back(track);
+      } catch (const std::exception& e) {
+        RCLCPP_WARN(get_logger(), "Failed to parse track from line: %s", line.c_str());
+      }
+    }
+  }
+  
+  file.close();
+  
+  // Clear the file after reading to prevent reusing the same tracks
+  std::ofstream clear_file(handover_input_file_, std::ios::trunc);
+  clear_file.close();
+  
+  if (!available_tracks.empty()) {
+    RCLCPP_INFO(get_logger(), "Read %zu available tracks with positions from handover file", available_tracks.size());
+  }
+  
+  return available_tracks;
 }
 
 }  // namespace lidar_obstacle_detector
