@@ -6,13 +6,12 @@
 
 **/
 
-#include <tf2_geometry_msgs/tf2_geometry_msgs.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <pcl_conversions/pcl_conversions.h>
 #include <pcl/point_cloud.h>
 #include <pcl/point_types.h>
 #include <rclcpp/rclcpp.hpp>
 #include "tf2_ros/transform_listener.h"
-#include <tf2/transform_datatypes.h>
 #include <tf2_ros/buffer.h>
 #include <geometry_msgs/msg/pose.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
@@ -356,7 +355,7 @@ visualization_msgs::msg::Marker ObstacleDetectorNode::transformToMarkerArray(
   marker.color.b = 0.0;
   marker.color.a = 0.5; // Set to less than 1 for transparency
   // Set the marker lifetime
-  marker.lifetime = rclcpp::Duration(0.1); // 0 means it will persist until manually removed
+  marker.lifetime = rclcpp::Duration::from_seconds(0.1); // 0 means it will persist until manually removed
   return std::move(marker);
 }
 
@@ -498,8 +497,8 @@ void ObstacleDetectorNode::publishDetectedObjects(
   }
 
 
- RCLCPP_INFO(rclcpp::get_logger("obstacle_detector_logger"), "Current size of marker_array is %d ",
-          marker_array.markers.size());
+//  RCLCPP_INFO(rclcpp::get_logger("obstacle_detector_logger"), "Current size of marker_array is %d ",
+//           marker_array.markers.size());
   // Publish the marker array
   marker_array_pub_->publish(marker_array);
 

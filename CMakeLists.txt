@@ -18,6 +18,7 @@ endif()
 # find dependencies
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rcutils REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
@@ -39,7 +40,7 @@ add_definitions(${PCL_DEFINITIONS})
 add_executable(detector_node src/obstacle_detector_node.cpp)
 # add_executable(tracker_node src/obstacle_tracker_node.cpp)
 
-ament_target_dependencies(detector_node rclcpp Eigen3 std_msgs PCL pcl_ros pcl_conversions geometry_msgs tf2 tf2_ros tf2_geometry_msgs visualization_msgs sensor_msgs tf2_sensor_msgs)
+ament_target_dependencies(detector_node rclcpp Eigen3 std_msgs PCL pcl_ros pcl_conversions geometry_msgs tf2 tf2_ros tf2_geometry_msgs visualization_msgs sensor_msgs tf2_sensor_msgs rcutils)
 # ament_target_dependencies(tracker_node rclcpp Eigen3 std_msgs PCL pcl_ros pcl_conversions geometry_msgs tf2 tf2_ros tf2_geometry_msgs visualization_msgs sensor_msgs tf2_sensor_msgs)
 
 install(TARGETS detector_node DESTINATION lib/${PROJECT_NAME})
