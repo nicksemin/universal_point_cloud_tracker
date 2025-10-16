@@ -31,7 +31,7 @@ public:
    * @param init_pos      initial position
    * @param associated    associated detection
    */
-  KalmanTracker(long id, const rclcpp::Time& time, const Eigen::Vector3d& init_pos, boost::any associated = boost::any())
+  KalmanTracker(long id, const rclcpp::Time& time, const Eigen::Vector3d& init_pos, boost::any associated = boost::any(), bool from_handover = false)
     : id_(id),
       correction_count(0),
       init_time(time),
@@ -39,11 +39,13 @@ public:
       last_correction_time(time),
       last_associated(associated),
       total_distance_traversed_(0.0),
-      last_position_(init_pos), 
+      last_position_(init_pos),
       initial_position_(init_pos),
       avgVelocity_(Eigen::Vector3d::Zero()),
       other_lidar_transform_(Eigen::Isometry3d::Identity()),  // Initialize the static transform
-      isRemoved(false)
+      isRemoved(false),
+      from_other_lidar_(from_handover),
+      was_handed_over_(false)
   {
     // Definitions for correctionless LKF
     Eigen::Matrix<double, 6, 6> transition = Eigen::Matrix<double, 6, 6>::Identity();
@@ -178,7 +180,35 @@ public:
   }
 
   Eigen::Vector3d velocity() const {
-    return kalman_filter->getState().tail<3>();
+    return (!isRemoved) ? kalman_filter->getState().tail<3>() : correctionless_kalman_filter->getMean().tail<3>();
+  }
+
+  Eigen::Vector3d averageVelocity() const {
+    return avgVelocity_;
+  }
+
+  double totalDistanceTraveled() const {
+    return total_distance_traversed_;
+  }
+
+  rclcpp::Time initTime() const {
+    return init_time;
+  }
+
+  bool isRemovedTrack() const {
+    return isRemoved;
+  }
+
+  bool isFromOtherLidar() const {
+    return from_other_lidar_;
+  }
+
+  void setWasHandedOver(bool handed_over) {
+    was_handed_over_ = handed_over;
+  }
+
+  bool wasHandedOver() const {
+    return was_handed_over_;
   }
 
   Eigen::Matrix3d positionCov() const {
@@ -202,6 +232,9 @@ public:
 
   void setAsRemoved() {
     isRemoved = true;
+    // Transfer current state from EKF to correctionless filter
+    correctionless_kalman_filter->setMean(kalman_filter->getState());
+    correctionless_kalman_filter->setCov(kalman_filter->getCovariance());
   }
 
   bool in_other_fov(double pointcloud_radius) {
@@ -235,8 +268,10 @@ private:
   Eigen::Isometry3d other_lidar_transform_;
 
   bool isRemoved;
+  bool from_other_lidar_;    // Track originated from another LiDAR handover
+  bool was_handed_over_;     // Track was handed over to another LiDAR
 
   std::unique_ptr<ExtendedKalmanFilter> kalman_filter;
   std::unique_ptr<CorrectionlessKalmanFilter> correctionless_kalman_filter;
-}; 
+};
 }

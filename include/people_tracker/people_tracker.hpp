@@ -142,18 +142,20 @@ public:
           }
         }
         
+        bool from_handover = false;
         if (best_track_idx >= 0) {
           track_id = available_tracks_[best_track_idx].id;
-          RCLCPP_INFO(rclcpp::get_logger("people_tracker"), 
-                     "Reusing track ID %ld for new detection (distance: %.2fm)", 
+          from_handover = true;
+          RCLCPP_INFO(rclcpp::get_logger("people_tracker"),
+                     "Reusing track ID %ld for new detection (distance: %.2fm)",
                      track_id, min_distance);
           // Remove the used track from available list
           available_tracks_.erase(available_tracks_.begin() + best_track_idx);
         } else {
           track_id = id_gen++;
         }
-        
-        KalmanTracker::Ptr tracker(new KalmanTracker(track_id, time, observation_pos));
+
+        KalmanTracker::Ptr tracker(new KalmanTracker(track_id, time, observation_pos, boost::any(), from_handover));
         tracker->setOtherLidarTransform(other_lidar_transform_);
         people.push_back(tracker);
       }
