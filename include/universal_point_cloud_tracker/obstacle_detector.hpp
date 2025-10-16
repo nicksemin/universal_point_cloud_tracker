@@ -51,6 +51,12 @@ class ObstacleDetector {
       const float filter_res, const Eigen::Vector4f &min_pt,
       const Eigen::Vector4f &max_pt);
 
+  typename pcl::PointCloud<PointT>::Ptr adaptiveFilterCloud(
+      const typename pcl::PointCloud<PointT>::ConstPtr &cloud,
+      const float near_filter_res, const float far_filter_res,
+      const float transition_distance, const Eigen::Vector4f &min_pt,
+      const Eigen::Vector4f &max_pt);
+
   std::pair<typename pcl::PointCloud<PointT>::Ptr,
             typename pcl::PointCloud<PointT>::Ptr>
   segmentPlane(const typename pcl::PointCloud<PointT>::ConstPtr &cloud,
@@ -59,6 +65,16 @@ class ObstacleDetector {
   std::vector<typename pcl::PointCloud<PointT>::Ptr> clustering(
       const typename pcl::PointCloud<PointT>::ConstPtr &cloud,
       const float cluster_tolerance, const int min_size, const int max_size);
+
+  std::vector<typename pcl::PointCloud<PointT>::Ptr> adaptiveClustering(
+      const typename pcl::PointCloud<PointT>::ConstPtr &cloud,
+      const float near_tolerance, const float far_tolerance,
+      const float transition_distance, const int near_min_size,
+      const int far_min_size, const int max_size);
+
+  bool isValidCluster(const typename pcl::PointCloud<PointT>::Ptr &cluster,
+                      const float min_volume, const float min_dimension,
+                      const float max_flatness_ratio);
 
   Box axisAlignedBoundingBox(
       const typename pcl::PointCloud<PointT>::ConstPtr &cluster, const int id);
@@ -166,6 +182,84 @@ typename pcl::PointCloud<PointT>::Ptr ObstacleDetector<PointT>::filterCloud(
 }
 
 template <typename PointT>
+typename pcl::PointCloud<PointT>::Ptr ObstacleDetector<PointT>::adaptiveFilterCloud(
+    const typename pcl::PointCloud<PointT>::ConstPtr &cloud,
+    const float near_filter_res, const float far_filter_res,
+    const float transition_distance, const Eigen::Vector4f &min_pt,
+    const Eigen::Vector4f &max_pt) {
+
+  // Separate cloud into near and far regions
+  typename pcl::PointCloud<PointT>::Ptr near_cloud(new pcl::PointCloud<PointT>);
+  typename pcl::PointCloud<PointT>::Ptr far_cloud(new pcl::PointCloud<PointT>);
+
+  for (const auto& point : cloud->points) {
+    float distance = std::sqrt(point.x * point.x + point.y * point.y + point.z * point.z);
+    if (distance < transition_distance) {
+      near_cloud->points.push_back(point);
+    } else {
+      far_cloud->points.push_back(point);
+    }
+  }
+
+  near_cloud->width = near_cloud->points.size();
+  near_cloud->height = 1;
+  near_cloud->is_dense = true;
+
+  far_cloud->width = far_cloud->points.size();
+  far_cloud->height = 1;
+  far_cloud->is_dense = true;
+
+  // Apply different voxel grid sizes
+  typename pcl::PointCloud<PointT>::Ptr near_filtered(new pcl::PointCloud<PointT>);
+  typename pcl::PointCloud<PointT>::Ptr far_filtered(new pcl::PointCloud<PointT>);
+
+  if (!near_cloud->empty()) {
+    pcl::VoxelGrid<PointT> vg_near;
+    vg_near.setInputCloud(near_cloud);
+    vg_near.setLeafSize(near_filter_res, near_filter_res, near_filter_res);
+    vg_near.filter(*near_filtered);
+  }
+
+  if (!far_cloud->empty()) {
+    pcl::VoxelGrid<PointT> vg_far;
+    vg_far.setInputCloud(far_cloud);
+    vg_far.setLeafSize(far_filter_res, far_filter_res, far_filter_res);
+    vg_far.filter(*far_filtered);
+  }
+
+  // Combine filtered clouds
+  typename pcl::PointCloud<PointT>::Ptr cloud_filtered(new pcl::PointCloud<PointT>);
+  *cloud_filtered = *near_filtered + *far_filtered;
+
+  // Cropping the ROI
+  typename pcl::PointCloud<PointT>::Ptr cloud_roi(new pcl::PointCloud<PointT>);
+  pcl::CropBox<PointT> region(true);
+  region.setMin(min_pt);
+  region.setMax(max_pt);
+  region.setInputCloud(cloud_filtered);
+  region.filter(*cloud_roi);
+
+  // Removing the car roof region
+  std::vector<int> indices;
+  pcl::CropBox<PointT> roof(true);
+  roof.setMin(Eigen::Vector4f(-1.5, -1.7, -1, 1));
+  roof.setMax(Eigen::Vector4f(2.6, 1.7, -0.4, 1));
+  roof.setInputCloud(cloud_roi);
+  roof.filter(indices);
+
+  pcl::PointIndices::Ptr inliers(new pcl::PointIndices);
+  for (auto &point : indices) inliers->indices.push_back(point);
+
+  pcl::ExtractIndices<PointT> extract;
+  extract.setInputCloud(cloud_roi);
+  extract.setIndices(inliers);
+  extract.setNegative(true);
+  extract.filter(*cloud_roi);
+
+  return cloud_roi;
+}
+
+template <typename PointT>
 std::pair<typename pcl::PointCloud<PointT>::Ptr,
           typename pcl::PointCloud<PointT>::Ptr>
 ObstacleDetector<PointT>::separateClouds(
@@ -244,7 +338,7 @@ ObstacleDetector<PointT>::segmentPlane(
 
   normal_estimator.setInputCloud (cloud);
 
-  normal_estimator.setKSearch (50);
+  normal_estimator.setKSearch (20);
 
   normal_estimator.compute (*normals);
 
@@ -256,14 +350,14 @@ ObstacleDetector<PointT>::segmentPlane(
 
   pcl::RegionGrowing<PointT, pcl::Normal> reg;
 
-  reg.setMinClusterSize (50);
+  reg.setMinClusterSize (30);
 
   reg.setMaxClusterSize (1000000);
 
   reg.setSearchMethod (tree);
 
 // Decrease number of neighbours bc of sparsity
-  reg.setNumberOfNeighbours (30);
+  reg.setNumberOfNeighbours (10);
 
   reg.setInputCloud (cloud);
 
@@ -271,9 +365,9 @@ ObstacleDetector<PointT>::segmentPlane(
 
   reg.setInputNormals (normals);
 
-  reg.setSmoothnessThreshold (15.0 / 180.0 * M_PI);
+  reg.setSmoothnessThreshold (25.0 / 180.0 * M_PI);
 
-  reg.setCurvatureThreshold (2.0);
+  reg.setCurvatureThreshold (5.0);
 
 
   std::vector <pcl::PointIndices> clusters;
@@ -376,6 +470,166 @@ ObstacleDetector<PointT>::clustering(
   // milliseconds and found " << clusters.size() << " clusters" << std::endl;
 
   return clusters;
+}
+
+template <typename PointT>
+std::vector<typename pcl::PointCloud<PointT>::Ptr>
+ObstacleDetector<PointT>::adaptiveClustering(
+    const typename pcl::PointCloud<PointT>::ConstPtr &cloud,
+    const float near_tolerance, const float far_tolerance,
+    const float transition_distance, const int near_min_size,
+    const int far_min_size, const int max_size) {
+
+  std::vector<typename pcl::PointCloud<PointT>::Ptr> clusters;
+
+  // Separate cloud into near and far regions
+  typename pcl::PointCloud<PointT>::Ptr near_cloud(new pcl::PointCloud<PointT>);
+  typename pcl::PointCloud<PointT>::Ptr far_cloud(new pcl::PointCloud<PointT>);
+  std::vector<int> near_indices, far_indices;
+
+  for (size_t i = 0; i < cloud->points.size(); ++i) {
+    const auto& point = cloud->points[i];
+    float distance = std::sqrt(point.x * point.x + point.y * point.y);
+    if (distance < transition_distance) {
+      near_cloud->points.push_back(point);
+      near_indices.push_back(i);
+    } else {
+      far_cloud->points.push_back(point);
+      far_indices.push_back(i);
+    }
+  }
+
+  near_cloud->width = near_cloud->points.size();
+  near_cloud->height = 1;
+  near_cloud->is_dense = true;
+
+  far_cloud->width = far_cloud->points.size();
+  far_cloud->height = 1;
+  far_cloud->is_dense = true;
+
+  // Cluster near region with tighter tolerance
+  if (!near_cloud->empty()) {
+    typename pcl::search::KdTree<PointT>::Ptr tree_near(new pcl::search::KdTree<PointT>);
+    tree_near->setInputCloud(near_cloud);
+
+    std::vector<pcl::PointIndices> cluster_indices_near;
+    pcl::EuclideanClusterExtraction<PointT> ec_near;
+    ec_near.setClusterTolerance(near_tolerance);
+    ec_near.setMinClusterSize(near_min_size);
+    ec_near.setMaxClusterSize(max_size);
+    ec_near.setSearchMethod(tree_near);
+    ec_near.setInputCloud(near_cloud);
+    ec_near.extract(cluster_indices_near);
+
+    for (auto &getIndices : cluster_indices_near) {
+      typename pcl::PointCloud<PointT>::Ptr cluster(new pcl::PointCloud<PointT>);
+      for (auto &index : getIndices.indices) {
+        cluster->points.push_back(near_cloud->points[index]);
+      }
+      cluster->width = cluster->points.size();
+      cluster->height = 1;
+      cluster->is_dense = true;
+
+      // Apply moderate outlier removal for near objects (closer to original)
+      typename pcl::PointCloud<PointT>::Ptr cloud_filtered(new pcl::PointCloud<PointT>);
+      pcl::RadiusOutlierRemoval<PointT> outrem;
+      outrem.setInputCloud(cluster);
+      outrem.setRadiusSearch(0.45);
+      outrem.setMinNeighborsInRadius(8);
+      outrem.setKeepOrganized(true);
+      outrem.filter(*cloud_filtered);
+
+      // Validate cluster dimensions to filter junk
+      if (cloud_filtered->points.size() >= near_min_size &&
+          isValidCluster(cloud_filtered, 0.01, 0.2, 0.05)) {
+        clusters.push_back(cloud_filtered);
+      }
+    }
+  }
+
+  // Cluster far region with looser tolerance
+  if (!far_cloud->empty()) {
+    typename pcl::search::KdTree<PointT>::Ptr tree_far(new pcl::search::KdTree<PointT>);
+    tree_far->setInputCloud(far_cloud);
+
+    std::vector<pcl::PointIndices> cluster_indices_far;
+    pcl::EuclideanClusterExtraction<PointT> ec_far;
+    ec_far.setClusterTolerance(far_tolerance);
+    ec_far.setMinClusterSize(far_min_size);
+    ec_far.setMaxClusterSize(max_size);
+    ec_far.setSearchMethod(tree_far);
+    ec_far.setInputCloud(far_cloud);
+    ec_far.extract(cluster_indices_far);
+
+    for (auto &getIndices : cluster_indices_far) {
+      typename pcl::PointCloud<PointT>::Ptr cluster(new pcl::PointCloud<PointT>);
+      for (auto &index : getIndices.indices) {
+        cluster->points.push_back(far_cloud->points[index]);
+      }
+      cluster->width = cluster->points.size();
+      cluster->height = 1;
+      cluster->is_dense = true;
+
+      // Lenient outlier removal for far objects
+      typename pcl::PointCloud<PointT>::Ptr cloud_filtered(new pcl::PointCloud<PointT>);
+      pcl::RadiusOutlierRemoval<PointT> outrem;
+      outrem.setInputCloud(cluster);
+      outrem.setRadiusSearch(0.8);
+      outrem.setMinNeighborsInRadius(4);
+      outrem.setKeepOrganized(true);
+      outrem.filter(*cloud_filtered);
+
+      // More lenient validation for far objects (smaller min dimension, volume)
+      if (cloud_filtered->points.size() >= far_min_size &&
+          isValidCluster(cloud_filtered, 0.005, 0.15, 0.03)) {
+        clusters.push_back(cloud_filtered);
+      }
+    }
+  }
+
+  return clusters;
+}
+
+template <typename PointT>
+bool ObstacleDetector<PointT>::isValidCluster(
+    const typename pcl::PointCloud<PointT>::Ptr &cluster,
+    const float min_volume, const float min_dimension,
+    const float max_flatness_ratio) {
+
+  if (cluster->points.empty()) {
+    return false;
+  }
+
+  // Get bounding box dimensions
+  PointT min_pt, max_pt;
+  pcl::getMinMax3D(*cluster, min_pt, max_pt);
+
+  float dx = max_pt.x - min_pt.x;
+  float dy = max_pt.y - min_pt.y;
+  float dz = max_pt.z - min_pt.z;
+
+  // Check minimum dimensions - filter out tiny debris
+  if (dx < min_dimension && dy < min_dimension && dz < min_dimension) {
+    return false;
+  }
+
+  // Check volume - filter out very small objects
+  float volume = dx * dy * dz;
+  if (volume < min_volume) {
+    return false;
+  }
+
+  // Check aspect ratio to filter out flat ground patches that slipped through
+  // Calculate flatness as ratio of smallest dimension to largest
+  float min_dim = std::min({dx, dy, dz});
+  float max_dim = std::max({dx, dy, dz});
+
+  if (max_dim > 0.0f && (min_dim / max_dim) < max_flatness_ratio) {
+    // Too flat - likely ground noise or wall
+    return false;
+  }
+
+  return true;
 }
 
 template <typename PointT>

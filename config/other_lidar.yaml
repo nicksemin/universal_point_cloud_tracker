@@ -1,7 +1,8 @@
-detector_node:
+/**:
   ros__parameters:
-    other_lidar:
-      transform: [3.0, -2.0, 1.2, 0.0, 0.0, 0.0]  # [x, y, z, roll, pitch, yaw]
-      radius: 12.5
-      handover_output_file: "/tmp/track_handovers.txt"
-      handover_input_file: "/tmp/track_handovers_input.txt"
+    point_cloud_topic: "/ouster/points"
+    other_lidar: 
+      transform: [-16.0, -15.0, -0.75, -0.05, 0.1, -0.15]  # [x, y, z, roll, pitch, yaw]
+      radius: 8.5
+      handover_output_file: "/tmp/rslidar.txt"
+      handover_input_file: "/tmp/ouster.txt"
