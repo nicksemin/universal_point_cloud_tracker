@@ -31,7 +31,7 @@ namespace lidar_obstacle_detector {
 // Pointcloud Filtering Parameters
 bool USE_PCA_BOX = false;
 bool USE_TRACKING = true;
-bool USE_ADAPTIVE_FILTERING = false;
+bool USE_ADAPTIVE_FILTERING = true;
 float VOXEL_GRID_SIZE = 0.2;
 float NEAR_VOXEL_SIZE = 0.2;
 float FAR_VOXEL_SIZE = 0.25;
@@ -43,7 +43,7 @@ float CLUSTER_THRESH = 0.6;
 float NEAR_CLUSTER_TOLERANCE = 0.6;
 float FAR_CLUSTER_TOLERANCE = 0.85;
 float CLUSTER_TRANSITION_DISTANCE = 15.0;
-int CLUSTER_MAX_SIZE = 250;
+int CLUSTER_MAX_SIZE = 300;
 int CLUSTER_MIN_SIZE = 10;
 int NEAR_CLUSTER_MIN_SIZE = 10;
 int FAR_CLUSTER_MIN_SIZE = 6;
