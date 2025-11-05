@@ -45,7 +45,9 @@ public:
       other_lidar_transform_(Eigen::Isometry3d::Identity()),  // Initialize the static transform
       isRemoved(false),
       from_other_lidar_(from_handover),
-      was_handed_over_(false)
+      was_handed_over_(false),
+      logged_first_detection_(false),
+      logged_lost_(false)
   {
     // Definitions for correctionless LKF
     Eigen::Matrix<double, 6, 6> transition = Eigen::Matrix<double, 6, 6>::Identity();
@@ -211,6 +213,22 @@ public:
     return was_handed_over_;
   }
 
+  bool hasLoggedFirstDetection() const {
+    return logged_first_detection_;
+  }
+
+  void setLoggedFirstDetection(bool logged) {
+    logged_first_detection_ = logged;
+  }
+
+  bool hasLoggedLost() const {
+    return logged_lost_;
+  }
+
+  void setLoggedLost(bool logged) {
+    logged_lost_ = logged;
+  }
+
   Eigen::Matrix3d positionCov() const {
     return kalman_filter->getCovariance().block<3, 3>(0, 0);
   }
@@ -270,6 +288,8 @@ private:
   bool isRemoved;
   bool from_other_lidar_;    // Track originated from another LiDAR handover
   bool was_handed_over_;     // Track was handed over to another LiDAR
+  bool logged_first_detection_;  // Track first detection has been logged
+  bool logged_lost_;         // Track lost event has been logged
 
   std::unique_ptr<ExtendedKalmanFilter> kalman_filter;
   std::unique_ptr<CorrectionlessKalmanFilter> correctionless_kalman_filter;

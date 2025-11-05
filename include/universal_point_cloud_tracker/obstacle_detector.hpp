@@ -536,11 +536,16 @@ ObstacleDetector<PointT>::adaptiveClustering(
       outrem.setInputCloud(cluster);
       outrem.setRadiusSearch(0.45);
       outrem.setMinNeighborsInRadius(8);
-      outrem.setKeepOrganized(true);
+      outrem.setKeepOrganized(false);
       outrem.filter(*cloud_filtered);
+
+      // Remove NaN points if any
+      std::vector<int> indices;
+      pcl::removeNaNFromPointCloud(*cloud_filtered, *cloud_filtered, indices);
 
       // Validate cluster dimensions to filter junk
       if (cloud_filtered->points.size() >= near_min_size &&
+          !cloud_filtered->points.empty() &&
           isValidCluster(cloud_filtered, 0.01, 0.2, 0.05)) {
         clusters.push_back(cloud_filtered);
       }
@@ -576,11 +581,16 @@ ObstacleDetector<PointT>::adaptiveClustering(
       outrem.setInputCloud(cluster);
       outrem.setRadiusSearch(0.8);
       outrem.setMinNeighborsInRadius(4);
-      outrem.setKeepOrganized(true);
+      outrem.setKeepOrganized(false);
       outrem.filter(*cloud_filtered);
+
+      // Remove NaN points if any
+      std::vector<int> indices;
+      pcl::removeNaNFromPointCloud(*cloud_filtered, *cloud_filtered, indices);
 
       // More lenient validation for far objects (smaller min dimension, volume)
       if (cloud_filtered->points.size() >= far_min_size &&
+          !cloud_filtered->points.empty() &&
           isValidCluster(cloud_filtered, 0.005, 0.15, 0.03)) {
         clusters.push_back(cloud_filtered);
       }
