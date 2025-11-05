@@ -31,7 +31,7 @@ namespace lidar_obstacle_detector {
 // Pointcloud Filtering Parameters
 bool USE_PCA_BOX = false;
 bool USE_TRACKING = true;
-bool USE_ADAPTIVE_FILTERING = false;
+bool USE_ADAPTIVE_FILTERING = true;
 float VOXEL_GRID_SIZE = 0.2;
 float NEAR_VOXEL_SIZE = 0.2;
 float FAR_VOXEL_SIZE = 0.25;
@@ -43,7 +43,7 @@ float CLUSTER_THRESH = 0.6;
 float NEAR_CLUSTER_TOLERANCE = 0.6;
 float FAR_CLUSTER_TOLERANCE = 0.85;
 float CLUSTER_TRANSITION_DISTANCE = 15.0;
-int CLUSTER_MAX_SIZE = 250;
+int CLUSTER_MAX_SIZE = 300;
 int CLUSTER_MIN_SIZE = 10;
 int NEAR_CLUSTER_MIN_SIZE = 10;
 int FAR_CLUSTER_MIN_SIZE = 6;
@@ -390,14 +390,20 @@ void ObstacleDetectorNode::lidarPointsCallback(
   tracker->predict(lidar_points->header.stamp);
   tracker->correct(lidar_points->header.stamp, tracking_boxes);
 
-  // Log active tracks
+  // Log first detection for new tracks (correction_count > threshold indicates established track)
   for (const auto& person : tracker->people) {
-    logTrackDetection(person, lidar_points->header.stamp, "active");
+    if (!person->hasLoggedFirstDetection() && person->correctionCount() >= 5) {
+      logTrackDetection(person, lidar_points->header.stamp, "first_detected");
+      person->setLoggedFirstDetection(true);
+    }
   }
 
-  // Log removed/lost tracks
+  // Log lost event once when track is removed
   for (const auto& person : tracker->removed_people) {
-    logTrackDetection(person, lidar_points->header.stamp, "lost");
+    if (!person->hasLoggedLost()) {
+      logTrackDetection(person, lidar_points->header.stamp, "lost");
+      person->setLoggedLost(true);
+    }
   }
 
   // Time the whole process
