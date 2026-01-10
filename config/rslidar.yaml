@@ -3,6 +3,6 @@
     point_cloud_topic: "/lidar/points_roi"
     other_lidar:
       frame_id: "os_lidar"  # Frame ID of the other LiDAR (Ouster)
-      radius: 10.0
+      radius: 2.0
       handover_output_file: "/tmp/ouster.txt"
       handover_input_file: "/tmp/rslidar.txt" 

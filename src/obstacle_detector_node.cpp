@@ -752,6 +752,8 @@ void ObstacleDetectorNode::logTrackDetection(
 
 int main(int argc, char **argv) {
   rclcpp::init(argc, argv);
+
+  // Use default node name - can be remapped via __node:= or --ros-args -r __node:=
   auto obstacle_detector_node = std::make_shared<lidar_obstacle_detector::ObstacleDetectorNode>();
   rclcpp::spin(obstacle_detector_node);
   return 0;
