@@ -257,11 +257,10 @@ public:
 
   bool in_other_fov(double pointcloud_radius) {
   try {
-      // Transform this tracker's position to the other lidar's frame.
-      Eigen::Vector3d pos_in_other = other_lidar_transform_ * position();
-      // Since the sensor's center is at (0,0,0) in its own frame, check if the distance
-      // from the origin is within the radius.
-      return (pos_in_other.norm() <= pointcloud_radius);
+      // Transform this tracker's position to the other lidar's frame
+      // Then check if it's within the other lidar's sensing radius from its origin
+      Eigen::Vector3d pos_in_other = other_lidar_transform_.inverse() * position();
+      return pos_in_other.norm() <= pointcloud_radius;
   } catch (const std::exception &e) {
       RCLCPP_ERROR(rclcpp::get_logger("KalmanTracker"), "Error reading transform: %s", e.what());
   }

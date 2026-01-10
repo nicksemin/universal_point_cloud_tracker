@@ -2,8 +2,7 @@
   ros__parameters:
     point_cloud_topic: "/lidar/points_roi"
     other_lidar:
-    # --x 16.0 --y 15 --z 0.5   --roll 0.05 --pitch -0.1 
-      transform: [16.0, 15.0, 0.5, 0.05, -0.1, 0.15]  # [x, y, z, roll, pitch, yaw]
-      radius: 10.0
+      frame_id: "os_lidar"  # Frame ID of the other LiDAR (Ouster)
+      radius: 2.0
       handover_output_file: "/tmp/ouster.txt"
-      handover_input_file: "/tmp/rslidar.txt"
+      handover_input_file: "/tmp/rslidar.txt" 
